@@ -260,6 +260,17 @@ pre .f{color:var(--ffn)}
 
 .title-slide{grid-template-rows:auto auto; align-content:center; gap:2.4rem}
 .title-slide h1{font-size:clamp(2.4rem,4.4vw,4.2rem); max-width:26ch}
+
+/* opening slide: two scannable codes, paper on ink so a phone can read them */
+.qr-slide{grid-template-rows:auto auto; align-content:center; gap:2.2rem}
+.qr-row{display:flex; gap:3.6rem; align-items:flex-start; flex-wrap:wrap}
+.qr-card{display:flex; flex-direction:column; align-items:flex-start; gap:.85rem; text-decoration:none; color:inherit; max-width:22rem}
+.qr-card:focus-visible{outline:2px solid var(--attn); outline-offset:6px}
+.qr-frame{background:var(--paper); padding:.55rem; line-height:0}
+.qr-frame svg{width:min(15.5rem, 36vh); height:auto; display:block}
+.qr-k{font-family:"JetBrains Mono",monospace; font-size:.72rem; letter-spacing:.08em; text-transform:uppercase; color:var(--dim)}
+.qr-name{font-size:1.15rem; font-weight:600; color:var(--paper); line-height:1.2}
+.qr-url{font-family:"JetBrains Mono",monospace; font-size:.68rem; color:var(--dim); line-height:1.4; word-break:break-all}
 .hero-field{display:flex; align-items:flex-end; gap:1px; height:11rem; margin:1.6rem 0 0}
 .hero-field i{flex:1; min-width:1px; background:var(--dim); opacity:.5; transition:height 1.1s var(--ease), background 1.1s, opacity 1.1s}
 .hero-field i.win{background:var(--attn); opacity:1}
@@ -501,6 +512,8 @@ pre .f{color:var(--ffn)}
   h1{font-size:2rem} h2{font-size:1.6rem}
   .jobs{grid-template-columns:1fr}
   .amcell{width:2.7rem}
+  .qr-row{gap:2rem}
+  .qr-frame svg{width:min(12.5rem, 30vh)}
 }
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms !important; transition-duration:.01ms !important}
@@ -533,6 +546,36 @@ pre .f{color:var(--ffn)}
 <main class="deck" id="deck">
 
 <!-- ======================= 0 · INTRODUCTION ======================= -->
+<section class="slide qr-slide" data-sec="0" data-title="Follow along"
+  data-note="Leave this up while people arrive. Left code is the live deck, right code is the repository.">
+  <div>
+    <h2>Follow along</h2>
+    <p class="lede">The deck on the left. The repository on the right.</p>
+  </div>
+  <div class="qr-row">
+    <a class="qr-card" href="https://bingbuilds.com/AttetionBasedTransfomer">
+      <div class="qr-frame">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 37 37" width="37" height="37" shape-rendering="crispEdges" aria-hidden="true"><path fill="#e8f1f3" d="M0 0h37v37h-37z"/><path fill="none" stroke="#07151f" stroke-width="1" d="M2 2.5h7m1 0h1m1 0h2m2 0h1m1 0h1m1 0h2m3 0h1m2 0h7m-33 1h1m5 0h1m2 0h3m1 0h1m2 0h3m1 0h2m1 0h1m2 0h1m5 0h1m-33 1h1m1 0h3m1 0h1m1 0h3m6 0h1m1 0h2m1 0h1m1 0h1m1 0h1m1 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m1 0h1m5 0h1m1 0h1m1 0h1m3 0h3m1 0h1m1 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m3 0h3m1 0h1m2 0h1m4 0h1m3 0h1m1 0h3m1 0h1m-33 1h1m5 0h1m1 0h2m1 0h1m3 0h1m2 0h2m1 0h2m3 0h1m5 0h1m-33 1h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7m-25 1h1m1 0h2m4 0h3m1 0h2m1 0h2m-24 1h1m1 0h1m1 0h7m1 0h2m3 0h2m1 0h1m1 0h5m1 0h2m1 0h1m-33 1h1m1 0h1m2 0h1m1 0h1m2 0h1m2 0h3m1 0h1m2 0h2m2 0h4m4 0h1m-33 1h1m1 0h11m3 0h4m1 0h1m5 0h2m1 0h1m1 0h1m-33 1h3m2 0h1m1 0h1m3 0h6m3 0h2m1 0h3m2 0h2m1 0h2m-33 1h2m4 0h1m1 0h1m3 0h2m2 0h1m1 0h1m1 0h2m2 0h3m2 0h1m1 0h2m-33 1h2m1 0h1m3 0h5m1 0h1m1 0h1m3 0h2m1 0h1m1 0h1m3 0h1m2 0h2m-30 1h2m1 0h1m1 0h2m3 0h2m5 0h1m1 0h2m1 0h3m1 0h3m-32 1h2m1 0h1m1 0h1m1 0h3m1 0h1m3 0h1m1 0h1m2 0h5m1 0h1m1 0h1m2 0h1m-31 1h1m4 0h3m2 0h8m1 0h3m1 0h1m1 0h1m1 0h1m2 0h1m-32 1h1m2 0h1m3 0h1m1 0h1m1 0h2m3 0h1m1 0h1m2 0h1m1 0h3m1 0h1m1 0h1m-29 1h2m2 0h2m2 0h1m1 0h2m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m3 0h3m-33 1h3m4 0h2m2 0h2m1 0h2m1 0h1m1 0h3m2 0h1m1 0h2m3 0h1m-32 1h1m1 0h1m1 0h5m3 0h3m4 0h1m1 0h1m2 0h2m-25 1h2m1 0h2m3 0h3m2 0h1m1 0h2m2 0h1m3 0h3m4 0h2m-33 1h3m1 0h1m1 0h4m1 0h2m2 0h2m2 0h2m1 0h1m2 0h3m1 0h2m1 0h1m-32 1h1m1 0h1m4 0h1m1 0h1m5 0h1m4 0h1m1 0h1m1 0h1m1 0h3m1 0h1m-32 1h1m1 0h7m1 0h1m1 0h1m2 0h2m3 0h2m2 0h6m1 0h1m-24 1h1m1 0h2m3 0h3m1 0h1m2 0h3m3 0h2m-30 1h7m1 0h1m1 0h4m2 0h1m3 0h2m2 0h1m1 0h1m1 0h4m-32 1h1m5 0h1m1 0h1m1 0h2m1 0h1m1 0h1m2 0h1m2 0h1m2 0h1m3 0h1m3 0h1m-33 1h1m1 0h3m1 0h1m2 0h1m2 0h4m1 0h6m1 0h6m-30 1h1m1 0h3m1 0h1m1 0h4m1 0h3m2 0h1m2 0h3m2 0h1m1 0h2m1 0h1m-32 1h1m1 0h3m1 0h1m2 0h1m1 0h1m3 0h2m11 0h1m1 0h1m1 0h1m-33 1h1m5 0h1m1 0h1m2 0h1m1 0h1m1 0h1m1 0h3m1 0h2m1 0h1m-25 1h7m3 0h1m1 0h1m1 0h1m2 0h2m1 0h2m2 0h2m2 0h2m1 0h1"/></svg>
+      </div>
+      <div>
+        <div class="qr-k">the deck</div>
+        <div class="qr-name">bingbuilds.com</div>
+        <div class="qr-url">bingbuilds.com/AttetionBasedTransfomer</div>
+      </div>
+    </a>
+    <a class="qr-card" href="https://github.com/BingWangEd/AttentionBasedTransformer">
+      <div class="qr-frame">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 37 37" width="37" height="37" shape-rendering="crispEdges" aria-hidden="true"><path fill="#e8f1f3" d="M0 0h37v37h-37z"/><path fill="none" stroke="#07151f" stroke-width="1" d="M2 2.5h7m1 0h3m3 0h2m1 0h2m4 0h1m2 0h7m-33 1h1m5 0h1m3 0h3m6 0h1m2 0h1m3 0h1m5 0h1m-33 1h1m1 0h3m1 0h1m2 0h2m1 0h2m1 0h1m1 0h2m2 0h4m1 0h1m1 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m1 0h2m2 0h1m1 0h2m2 0h2m3 0h2m1 0h1m1 0h3m1 0h1m-33 1h1m1 0h3m1 0h1m1 0h1m1 0h2m2 0h1m2 0h2m3 0h1m3 0h1m1 0h3m1 0h1m-33 1h1m5 0h1m1 0h1m1 0h1m5 0h2m1 0h3m2 0h1m1 0h1m5 0h1m-33 1h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7m-25 1h4m2 0h4m1 0h1m1 0h4m-25 1h1m3 0h1m1 0h5m1 0h2m3 0h1m1 0h3m3 0h5m2 0h1m-33 1h2m1 0h1m4 0h1m2 0h1m1 0h4m1 0h1m4 0h1m1 0h1m3 0h3m-31 1h4m1 0h4m2 0h1m2 0h1m1 0h2m3 0h2m1 0h2m2 0h1m1 0h1m-29 1h3m2 0h1m2 0h2m1 0h2m1 0h3m1 0h3m2 0h1m-26 1h2m1 0h3m1 0h2m1 0h1m1 0h2m2 0h1m1 0h1m1 0h4m1 0h1m1 0h2m2 0h1m-31 1h2m1 0h1m3 0h3m4 0h1m4 0h1m1 0h1m1 0h3m1 0h2m-30 1h1m2 0h1m1 0h3m4 0h2m1 0h1m1 0h1m1 0h1m2 0h4m4 0h1m-32 1h1m3 0h1m2 0h1m3 0h3m3 0h10m-27 1h1m1 0h6m1 0h2m1 0h2m1 0h1m4 0h3m1 0h1m1 0h1m1 0h1m2 0h1m-32 1h3m4 0h1m1 0h2m5 0h1m2 0h1m3 0h1m1 0h1m3 0h2m-31 1h1m1 0h1m2 0h4m2 0h1m2 0h2m4 0h4m3 0h1m1 0h1m1 0h1m-32 1h4m1 0h1m2 0h1m1 0h2m2 0h1m2 0h1m1 0h3m1 0h2m1 0h2m-28 1h2m1 0h1m1 0h2m2 0h1m1 0h1m1 0h2m1 0h1m1 0h1m1 0h3m1 0h1m1 0h1m1 0h2m2 0h1m-33 1h1m3 0h1m3 0h1m2 0h1m6 0h1m4 0h1m1 0h1m1 0h1m1 0h1m1 0h1m-27 1h2m1 0h2m1 0h1m2 0h2m2 0h1m3 0h4m2 0h4m-29 1h2m7 0h1m1 0h8m3 0h3m3 0h2m-33 1h3m2 0h2m1 0h1m8 0h1m1 0h4m1 0h6m2 0h1m-25 1h1m1 0h7m1 0h1m1 0h2m1 0h2m3 0h1m1 0h1m-31 1h7m1 0h5m1 0h4m2 0h1m3 0h1m1 0h1m1 0h2m1 0h1m-32 1h1m5 0h1m3 0h2m2 0h1m2 0h1m2 0h3m1 0h1m3 0h1m2 0h1m-32 1h1m1 0h3m1 0h1m1 0h2m1 0h1m1 0h1m1 0h1m2 0h1m1 0h3m1 0h6m1 0h2m-33 1h1m1 0h3m1 0h1m4 0h4m1 0h1m1 0h1m2 0h4m1 0h5m-31 1h1m1 0h3m1 0h1m3 0h2m4 0h2m2 0h1m2 0h2m1 0h4m-30 1h1m5 0h1m4 0h1m1 0h2m2 0h3m1 0h1m2 0h1m-25 1h7m1 0h2m2 0h1m2 0h1m1 0h1m1 0h6m1 0h1m5 0h1"/></svg>
+      </div>
+      <div>
+        <div class="qr-k">the repository</div>
+        <div class="qr-name">GitHub</div>
+        <div class="qr-url">github.com/BingWangEd/AttentionBasedTransformer</div>
+      </div>
+    </a>
+  </div>
+</section>
+
 <section class="slide title-slide" data-sec="0" data-title="A transformer, from the inside"
   data-anim="hero" data-note="Open on the picture, not the architecture. A distribution over 151,936 tokens collapses to one choice. Everything that follows exists to produce that.">
   <div>
@@ -1766,7 +1809,7 @@ const [hSlide,hStep]=location.hash.slice(1).split(".");
 const start=Math.max(0,Math.min(slides.length-1,(parseInt(hSlide,10)||1)-1));
 go(start, Math.max(0, Math.min(Math.max(0,stepsOf(start)-1), parseInt(hStep,10)||0)));
 // the one unprompted motion in the deck: the opening distribution collapsing
-if(start===0) setTimeout(()=>ANIM.hero.step(), 420);
+if(slides[start].dataset.anim==="hero") setTimeout(()=>ANIM.hero.step(), 420);
 </script>
 </body>
 </html>
