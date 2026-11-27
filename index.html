@@ -1,0 +1,1772 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>A transformer, from the inside</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* ============================================================================
+   TOKENS — same palette as the long deck, so the two read as one talk.
+   Amber = information moving BETWEEN tokens. Mint = a token working ALONE.
+   Neither hue ever decorates.
+   ========================================================================== */
+:root{
+  --ink:#07151F;
+  --ink-2:#0C2130;
+  --ink-3:#123042;
+  --rule:rgba(120,195,215,.14);
+  --rule-2:rgba(120,195,215,.30);
+  --paper:#E8F1F3;
+  --muted:#93AEB9;
+  --dim:#6B8995;
+  --attn:#F5A742;
+  --attn-soft:rgba(245,167,66,.16);
+  --ffn:#4FD6B0;
+  --ffn-soft:rgba(79,214,176,.14);
+  --void:#152836;
+  --ease:cubic-bezier(.22,.61,.36,1);
+}
+*{box-sizing:border-box}
+html{font-size:clamp(13px, 1.05vw + 0.4vh, 23px); background:var(--ink); -webkit-text-size-adjust:100%}
+body{
+  margin:0; height:100vh; overflow:hidden;
+  font-family:Archivo,"Helvetica Neue",Arial,sans-serif;
+  color:var(--paper);
+  background-color:var(--ink);
+  background-image:
+    linear-gradient(to right, var(--rule) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--rule) 1px, transparent 1px);
+  background-size:2.4rem 2.4rem;
+  background-position:center;
+}
+body::before{
+  content:""; position:fixed; inset:0; pointer-events:none; z-index:0;
+  background:radial-gradient(ellipse 120% 90% at 50% 45%, transparent 35%, var(--ink) 100%);
+}
+::selection{background:var(--attn);color:var(--ink)}
+
+/* ================================ RAIL ================================== */
+.rail{
+  position:fixed; inset:0 0 auto 0; height:2.9rem; z-index:40;
+  display:flex; align-items:center; gap:1rem; padding:0 1.15rem;
+  border-bottom:1px solid var(--rule);
+  background:linear-gradient(to bottom, rgba(7,21,31,.96), rgba(7,21,31,.72));
+  backdrop-filter:blur(6px); font-size:.72rem;
+}
+.rail button{
+  font:inherit; color:var(--muted); background:none; border:1px solid var(--rule-2);
+  border-radius:3px; padding:.2rem .5rem; cursor:pointer;
+  transition:color .15s, border-color .15s;
+}
+.rail button:hover{color:var(--paper); border-color:var(--paper)}
+.rail button:focus-visible,[data-k]:focus-visible,.idx-item:focus-visible{outline:2px solid var(--attn); outline-offset:2px}
+.rail-where{color:var(--muted); display:flex; align-items:baseline; gap:.5rem; min-width:0}
+.rail-sec{font-family:"JetBrains Mono",monospace; color:var(--dim)}
+.rail-title{color:var(--paper); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.rail-spacer{flex:1}
+.count{font-family:"JetBrains Mono",monospace; color:var(--dim); font-variant-numeric:tabular-nums}
+.spine{display:flex; gap:2px; opacity:0; transition:opacity .4s}
+.spine.on{opacity:1}
+.spine-row{display:flex; flex-direction:column; gap:2px}
+.spine i{width:3px; height:3px; background:var(--ink-3); display:block; transition:background .5s}
+.spine.attn i{background:rgba(245,167,66,.55)}
+.spine.ffn i{background:rgba(79,214,176,.5)}
+
+/* ================================ DECK ================================== */
+.deck{position:relative; z-index:1; height:100vh}
+.slide{
+  position:absolute; inset:0; padding:5.2rem 3.4rem 3.2rem;
+  display:none; grid-template-rows:auto minmax(0,1fr);
+  gap:1.5rem; max-width:84rem; margin:0 auto;
+}
+.slide.live{display:grid}
+h1{font-size:clamp(1.9rem,2.9rem,3.4rem); font-weight:800; line-height:1; letter-spacing:-.025em; margin:0 0 .5rem; max-width:34ch}
+h2{font-size:2.05rem; font-weight:800; line-height:1.04; letter-spacing:-.022em; margin:0 0 .45rem; max-width:30ch}
+.lede{font-size:1.02rem; color:var(--muted); line-height:1.45; max-width:58ch; margin:0}
+.lede b{color:var(--paper); font-weight:600}
+.lede .attn{color:var(--attn); font-weight:600}
+.cols{display:grid; grid-template-columns:1.1fr .9fr; gap:2.4rem; align-items:center; min-height:0}
+.cols.wide{grid-template-columns:1.45fr .55fr}
+.cols.even{grid-template-columns:1fr 1fr}
+.stage{display:flex; flex-direction:column; justify-content:center; min-height:0; min-width:0}
+.side{display:flex; flex-direction:column; justify-content:center; gap:1rem; min-width:0}
+p{margin:0; font-size:.94rem; line-height:1.55; color:var(--muted); max-width:52ch}
+p b{color:var(--paper); font-weight:600}
+p .attn{color:var(--attn); font-weight:600}
+ul{margin:0; padding:0; list-style:none; display:flex; flex-direction:column; gap:.7rem}
+li{font-size:.92rem; line-height:1.45; color:var(--muted); padding-left:1.1rem; position:relative; max-width:46ch}
+li b{color:var(--paper); font-weight:600}
+li::before{content:""; position:absolute; left:0; top:.6em; width:.5rem; height:1px; background:var(--rule-2)}
+.say{font-size:1.05rem; line-height:1.4; color:var(--paper); font-weight:500; border-left:2px solid var(--attn); padding-left:.9rem; max-width:46ch}
+.say.ffn{border-color:var(--ffn)}
+.fine{font-size:.78rem; color:var(--dim); line-height:1.45; max-width:46ch}
+.ref{font-family:"JetBrains Mono",monospace; font-size:.72rem; color:var(--dim)}
+
+/* mono surfaces */
+code,.mono{font-family:"JetBrains Mono",monospace; font-variant-numeric:tabular-nums}
+.mono.attn{color:var(--attn)}
+pre{
+  margin:0; font-family:"JetBrains Mono",monospace; font-size:.86rem; line-height:1.7;
+  background:var(--ink-2); border:1px solid var(--rule); border-left:2px solid var(--rule-2);
+  padding:1rem 1.15rem; overflow:auto; color:var(--paper);
+}
+pre .c{color:var(--dim)} pre .a{color:var(--attn)}
+.trace{
+  font-family:"JetBrains Mono",monospace; font-size:.8rem; line-height:1.75;
+  color:var(--muted); white-space:pre; background:var(--ink-2);
+  border:1px solid var(--rule); padding:.9rem 1.1rem; overflow:auto;
+}
+.trace .a{color:var(--attn)} .trace .f{color:var(--ffn)} .trace .z{color:var(--paper)}
+.trace .s{color:var(--paper)}
+
+/* ---- addressable code listing ------------------------------------------ */
+.code{
+  font-family:"JetBrains Mono",monospace; font-size:.76rem; line-height:1.55;
+  background:var(--ink-2); border:1px solid var(--rule); border-left:2px solid var(--rule-2);
+  padding:.85rem 0; overflow:auto; min-width:0;
+}
+.code .line{
+  display:grid; grid-template-columns:2rem 1fr; gap:.6rem;
+  padding:.06rem .7rem .06rem 0; border-left:2px solid transparent;
+  transition:opacity .4s var(--ease), background .4s var(--ease), border-color .4s;
+}
+.code .line .ln{color:var(--dim); font-size:.68rem; text-align:right; font-style:normal; font-variant-numeric:tabular-nums; user-select:none}
+.code .line .src{color:var(--muted); white-space:pre}
+.code .src .k{color:var(--dim)} .code .src .s{color:var(--paper)} .code .src .n{color:var(--attn)}
+.code .line.hush{opacity:.2}
+.code .line.lit{background:var(--attn-soft); border-left-color:var(--attn)}
+.code .line.lit .src{color:var(--paper)}
+.code .line.lit .ln{color:var(--attn)}
+.code .fileline{padding:.5rem .7rem 0; margin:.45rem .7rem 0 0; border-top:1px solid var(--rule); font-size:.7rem; color:var(--dim); white-space:nowrap}
+[data-at]{transition:opacity .4s var(--ease), transform .4s var(--ease)}
+[data-at].off{opacity:0; transform:translateY(.35rem)}
+
+/* ---- controls inside a stage ------------------------------------------- */
+.ctl{display:flex; align-items:center; gap:.6rem; margin-top:1rem; flex-wrap:wrap}
+.ctl .st{font-family:"JetBrains Mono",monospace; font-size:.76rem; color:var(--dim)}
+.ctl .st b{color:var(--paper); font-weight:500}
+.hint{font-size:.74rem; color:var(--dim)}
+.hint kbd{font-family:"JetBrains Mono",monospace; font-size:.7rem; border:1px solid var(--rule-2); border-radius:2px; padding:0 .25rem; color:var(--muted)}
+.mxcap{font-size:.76rem; color:var(--dim)}
+.mxcap em{color:var(--muted); font-style:normal}
+
+/* ---- residual stream grid ---------------------------------------------- */
+.rs{display:inline-flex; flex-direction:column; gap:3px}
+.rs-row{display:flex; align-items:center; gap:3px; transition:opacity .5s var(--ease), transform .5s var(--ease)}
+.rs-tok{width:4.4rem; text-align:right; padding-right:.6rem; font-size:.74rem; color:var(--muted); font-family:"JetBrains Mono",monospace; transition:color .4s; white-space:nowrap}
+.rs-row.attn .rs-tok{color:var(--attn)}
+.rs-row.ffn .rs-tok{color:var(--ffn)}
+.rs-ch{width:.72rem; height:1.2rem; background:var(--ink-3); transition:background .45s var(--ease)}
+.rs-row.attn .rs-ch{background:var(--attn)}
+.rs-row.ffn .rs-ch{background:var(--ffn)}
+.rs-ell{font-family:"JetBrains Mono",monospace; font-size:.74rem; color:var(--dim); padding:0 .3rem}
+.shape{font-family:"JetBrains Mono",monospace; font-size:.9rem; color:var(--dim)}
+.shape b{color:var(--paper); font-weight:500}
+
+/* ---- bars -------------------------------------------------------------- */
+.vbars{display:flex; flex-direction:column; gap:3px}
+.vbar{display:flex; align-items:center; gap:.5rem; font-family:"JetBrains Mono",monospace; font-size:.76rem}
+.vbar .k{width:5.5rem; text-align:right; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.vbar .t{flex:1; height:1.1rem; background:var(--ink-2); position:relative; overflow:hidden}
+.vbar .t i{position:absolute; inset:0 auto 0 0; background:var(--attn); width:0; transition:width .7s var(--ease)}
+.vbar .v{width:4.2rem; color:var(--dim); font-variant-numeric:tabular-nums; text-align:right}
+.vbar.top .k{color:var(--paper)} .vbar.top .v{color:var(--attn)}
+
+/* ============================== INDEX =================================== */
+.scrim{position:fixed; inset:0; z-index:50; background:rgba(4,12,18,.6); opacity:0; pointer-events:none; transition:opacity .25s}
+.scrim.open{opacity:1; pointer-events:auto}
+.idx{
+  position:fixed; inset:0 auto 0 0; z-index:51; width:min(27rem,88vw);
+  background:var(--ink-2); border-right:1px solid var(--rule-2);
+  transform:translateX(-101%); transition:transform .28s var(--ease);
+  display:flex; flex-direction:column;
+}
+.idx.open{transform:none}
+.idx-head{padding:1.1rem 1.3rem .8rem; border-bottom:1px solid var(--rule); display:flex; align-items:baseline; justify-content:space-between; gap:1rem}
+.idx-head h3{margin:0; font-size:1rem; font-weight:600}
+.idx-head span{font-size:.72rem; color:var(--dim)}
+.idx-list{overflow:auto; padding:.6rem 0 1.4rem; flex:1}
+.idx-sec{padding:1rem 1.3rem .35rem; font-size:.72rem; color:var(--dim); display:flex; gap:.6rem; align-items:baseline}
+.idx-sec .n{font-family:"JetBrains Mono",monospace; color:var(--rule-2)}
+.idx-item{
+  display:flex; gap:.7rem; align-items:baseline; width:100%; text-align:left;
+  font:inherit; font-size:.86rem; color:var(--muted); background:none; border:0;
+  border-left:2px solid transparent; padding:.36rem 1.3rem .36rem 1.25rem; cursor:pointer;
+  transition:color .12s, background .12s, border-color .12s;
+}
+.idx-item:hover{color:var(--paper); background:rgba(120,195,215,.05)}
+.idx-item .nm{font-family:"JetBrains Mono",monospace; font-size:.72rem; color:var(--dim); width:1.6rem; flex:none}
+.idx-item.now{color:var(--paper); border-left-color:var(--attn); background:var(--attn-soft)}
+.idx-item.now .nm{color:var(--attn)}
+.idx-item .anim{margin-left:auto; font-size:.64rem; color:var(--dim); border:1px solid var(--rule); border-radius:2px; padding:0 .25rem; flex:none}
+
+/* notes, progress, nav */
+.notes{
+  position:fixed; inset:auto 0 0 0; z-index:45; transform:translateY(101%);
+  transition:transform .26s var(--ease); background:var(--ink-2);
+  border-top:1px solid var(--rule-2); padding:.9rem 1.3rem 1rem; max-height:40vh; overflow:auto;
+}
+.notes.open{transform:none}
+.notes h4{margin:0 0 .35rem; font-size:.7rem; color:var(--dim); font-weight:500}
+.notes p{font-size:.9rem; color:var(--paper); max-width:76ch; line-height:1.5}
+.prog{position:fixed; inset:auto 0 0 0; height:2px; z-index:44; background:rgba(120,195,215,.1)}
+.prog i{display:block; height:100%; background:var(--attn); width:0; transition:width .3s var(--ease)}
+.nav{position:fixed; right:1.15rem; bottom:1.1rem; z-index:44; display:flex; gap:.35rem}
+.nav button{
+  font:inherit; font-size:.8rem; width:1.9rem; height:1.9rem; cursor:pointer;
+  color:var(--muted); background:rgba(12,33,48,.8); border:1px solid var(--rule-2);
+  border-radius:3px; transition:color .15s, border-color .15s;
+}
+.nav button:hover{color:var(--paper); border-color:var(--paper)}
+.nav button:focus-visible{outline:2px solid var(--attn); outline-offset:2px}
+
+/* =========================== SLIDE-SPECIFIC ============================= */
+/* title */
+/* section break: the number, the name, one line of what is coming */
+.sect-slide{grid-template-rows:auto; align-content:center}
+.sect{display:flex; flex-direction:column; gap:.75rem; padding-left:1.7rem; border-left:3px solid var(--attn)}
+.sect .n{font-family:"JetBrains Mono",monospace; font-size:.8rem; letter-spacing:.1em; color:var(--attn)}
+.sect h1{font-size:clamp(2.6rem,5.4vw,4.8rem); line-height:.95; margin:0}
+.sect .lede{font-size:1.1rem; max-width:40ch}
+/* the canonical formula, set in CSS so the deck needs no maths library.
+   QKᵀ is amber for the same reason everything else in this deck is:
+   it is the one term with a token on both axes.                          */
+.formula{
+  display:flex; align-items:center; gap:.4rem; margin-top:1.4rem;
+  font-family:"JetBrains Mono",monospace; font-size:1.05rem; color:var(--paper);
+}
+.formula .br{font-size:2.4rem; color:var(--dim); font-weight:400}
+.formula .frac{display:inline-flex; flex-direction:column; align-items:center; gap:.1rem}
+.formula .num{padding:0 .4rem .14rem; border-bottom:1px solid var(--muted)}
+.formula .num.a{color:var(--attn)}
+.formula .f{color:var(--ffn)}
+/* the paper's line and the toy's line, side by side on a section break */
+.pair{display:flex; gap:2.6rem; align-items:flex-start; flex-wrap:wrap; margin-top:1.5rem}
+.pair .formula{margin-top:0}
+.pair .ref{margin-top:.6rem}
+.pl{font-family:"JetBrains Mono",monospace; font-size:.66rem; letter-spacing:.1em;
+  text-transform:uppercase; color:var(--dim); margin-bottom:.55rem}
+pre .f{color:var(--ffn)}
+.sect.ffn{border-left-color:var(--ffn)}
+.sect.ffn .n{color:var(--ffn)}
+.lede .ffn{color:var(--ffn); font-weight:600}
+.formula .den{padding:.1rem .4rem 0; color:var(--muted)}
+.formula .rad{border-top:1px solid var(--muted); padding:1px 1px 0 2px}
+.formula sup,.formula sub{font-size:.62em}
+.sect .ref{margin-top:.9rem}
+
+.title-slide{grid-template-rows:auto auto; align-content:center; gap:2.4rem}
+.title-slide h1{font-size:clamp(2.4rem,4.4vw,4.2rem); max-width:26ch}
+.hero-field{display:flex; align-items:flex-end; gap:1px; height:11rem; margin:1.6rem 0 0}
+.hero-field i{flex:1; min-width:1px; background:var(--dim); opacity:.5; transition:height 1.1s var(--ease), background 1.1s, opacity 1.1s}
+.hero-field i.win{background:var(--attn); opacity:1}
+.hero-foot{display:flex; justify-content:space-between; align-items:baseline; gap:2rem; margin-top:.7rem}
+.hero-meta{font-family:"JetBrains Mono",monospace; font-size:.76rem; color:var(--dim)}
+.hero-win{font-family:"JetBrains Mono",monospace; font-size:.86rem; color:var(--attn); opacity:0; transition:opacity .6s .9s}
+.hero-win.on{opacity:1}
+
+/* agenda */
+.agenda{display:flex; flex-direction:column; gap:1rem; max-width:40rem}
+.ag{display:grid; grid-template-columns:2.2rem 1fr; gap:1rem; align-items:baseline; padding-bottom:1rem; border-bottom:1px solid var(--rule)}
+.ag:last-child{border-bottom:0}
+.ag .g{font-family:"JetBrains Mono",monospace; font-size:.78rem; color:var(--dim)}
+.ag .h{font-size:1.1rem; font-weight:600; color:var(--paper); line-height:1.25; margin-bottom:.2rem}
+.ag .d{font-size:.84rem; color:var(--muted); line-height:1.4}
+.ag.one .g{color:var(--paper)} .ag.two .g{color:var(--attn)} .ag.three .g{color:var(--ffn)}
+
+/* config listing */
+.cfg{display:flex; flex-direction:column; gap:2px; font-family:"JetBrains Mono",monospace; font-size:.84rem; max-width:34rem}
+.cfg .row{
+  display:grid; grid-template-columns:14.5rem auto; gap:.6rem; align-items:baseline;
+  padding:.4rem .8rem; border-left:2px solid transparent; background:var(--ink-2);
+  transition:background .35s, border-color .35s, opacity .35s;
+}
+.cfg .row .key{color:var(--muted)}
+.cfg .row .val{color:var(--paper)}
+.cfg .row.derived{background:none; border-left-color:var(--rule)}
+.cfg .row.derived .key,.cfg .row.derived .val{color:var(--dim)}
+.cfg .row.hush{opacity:.26}
+.cfg .row.lit{background:var(--attn-soft); border-left-color:var(--attn)}
+.cfg .row.lit .key{color:var(--paper)} .cfg .row.lit .val{color:var(--attn)}
+.cfgpanel{display:none; flex-direction:column; gap:.75rem}
+.cfgpanel.on{display:flex}
+.cfgpanel .t{font-size:.95rem; color:var(--paper); font-weight:600; line-height:1.3}
+.cfgpanel .s{font-size:.84rem; color:var(--muted); line-height:1.45; max-width:34ch}
+.ticks{display:flex; gap:2px; flex-wrap:wrap; max-width:22rem}
+.ticks i{width:.62rem; height:1.5rem; background:var(--ink-3); transition:background .3s}
+.ticks i.on{background:var(--attn)}
+.pips{display:flex; gap:.3rem; flex-wrap:wrap; max-width:24rem}
+.pips i{width:1.05rem; height:1.05rem; background:var(--ink-3); transition:background .3s, outline-color .3s}
+.pips i.on{background:var(--attn)}
+.grp{display:flex; gap:1.3rem; flex-wrap:wrap}
+.grp .g{display:flex; flex-direction:column; gap:.4rem; padding:.5rem .6rem; border:1px solid var(--rule); background:var(--ink-2)}
+.grp .g .lab{font-family:"JetBrains Mono",monospace; font-size:.7rem; color:var(--ffn)}
+.grp .g .qs{display:flex; gap:.25rem}
+.grp .g .qs i{width:.8rem; height:.8rem; background:var(--attn)}
+.grp .g .kv{display:flex; gap:.25rem}
+.grp .g .kv i{width:.8rem; height:.8rem; background:var(--ffn)}
+
+/* token chips */
+.chips{display:flex; gap:.5rem; flex-wrap:wrap; align-items:stretch}
+.chip{display:flex; flex-direction:column; gap:.2rem; padding:.5rem .7rem; background:var(--ink-2); border:1px solid var(--rule); min-width:4.4rem}
+.chip .w{font-size:.92rem; color:var(--paper); font-family:"JetBrains Mono",monospace}
+.chip .i{font-size:.72rem; color:var(--attn); font-family:"JetBrains Mono",monospace}
+.chip.ghost{opacity:0; transform:translateY(.4rem); transition:opacity .4s, transform .4s}
+.chip.ghost.on{opacity:1; transform:none}
+
+/* embedding lookup */
+.lookup{display:flex; align-items:center; gap:1.4rem; flex-wrap:wrap}
+.table-col{display:flex; flex-direction:column; gap:2px; position:relative}
+.trow{display:flex; align-items:center; gap:2px; transition:opacity .4s}
+.trow .id{width:4.2rem; text-align:right; padding-right:.55rem; font-family:"JetBrains Mono",monospace; font-size:.72rem; color:var(--dim); transition:color .4s}
+.trow .c{width:1.2rem; height:1.2rem; background:var(--ink-3); transition:background .45s}
+.trow.hit .id{color:var(--attn)} .trow.hit .c{background:var(--attn)}
+.trow.dim{opacity:.22}
+.trow.ell{color:var(--dim); font-size:.8rem; height:1rem}
+.trow.ell .id{color:var(--dim)}
+
+/* context-free */
+.twoup{display:flex; gap:1.6rem; flex-wrap:wrap}
+.sent{padding:.85rem 1rem; background:var(--ink-2); border:1px solid var(--rule); display:flex; flex-direction:column; gap:.6rem; min-width:15rem; transition:border-color .4s}
+.sent .s{font-size:.9rem; color:var(--muted); line-height:1.4}
+.sent .s b{color:var(--attn); font-weight:600}
+.sent .vec{display:flex; gap:2px}
+.sent .vec i{width:1.2rem; height:1.2rem; background:var(--attn)}
+
+/* ---- the bank plane ---------------------------------------------------- */
+.plane{
+  position:relative; width:100%; max-width:30rem; aspect-ratio:1.35/1;
+  border:1px solid var(--rule); background:
+    linear-gradient(to right, var(--rule) 1px, transparent 1px) 0 0/25% 25%,
+    linear-gradient(to bottom, var(--rule) 1px, transparent 1px) 0 0/25% 25%,
+    var(--ink-2);
+}
+.anchor{position:absolute; transform:translate(-50%,-50%); display:flex; flex-direction:column; align-items:center; gap:.3rem}
+.anchor i{width:.6rem; height:.6rem; background:var(--muted); border-radius:50%}
+.anchor span{font-family:"JetBrains Mono",monospace; font-size:.76rem; color:var(--muted); white-space:nowrap}
+.dot{
+  position:absolute; transform:translate(-50%,-50%);
+  transition:left 1s var(--ease), top 1s var(--ease), opacity .5s;
+  display:flex; align-items:center; gap:.4rem; white-space:nowrap;
+}
+.dot i{width:.8rem; height:.8rem; background:var(--attn); outline:3px solid rgba(245,167,66,.18)}
+.dot span{font-family:"JetBrains Mono",monospace; font-size:.74rem; color:var(--attn)}
+.dot.ghost i{background:var(--dim); outline-color:transparent}
+.dot.ghost span{color:var(--dim)}
+.planecap{position:absolute; left:.6rem; bottom:.5rem; font-size:.68rem; color:var(--dim)}
+.readout{display:flex; gap:1.6rem; flex-wrap:wrap}
+.ro{display:flex; flex-direction:column; gap:.15rem}
+.ro .n{font-family:"JetBrains Mono",monospace; font-size:1.5rem; font-weight:700; letter-spacing:-.02em; color:var(--paper); transition:color .4s}
+.ro .n.hot{color:var(--attn)}
+.ro .n.cool{color:var(--ffn)}
+.ro .l{font-size:.72rem; color:var(--dim); max-width:14ch; line-height:1.3}
+
+/* ---- the logit list ---------------------------------------------------- */
+.vec{font-family:"JetBrains Mono",monospace; font-size:1.15rem; line-height:1.9}
+.vec .r{display:grid; grid-template-columns:9ch 3ch 8ch; align-items:baseline}
+.vec .t{color:var(--paper)}
+.vec .ar{color:var(--dim); text-align:center}
+.vec .v{text-align:right; color:var(--attn); font-variant-numeric:tabular-nums}
+.vec .r.rest .t{color:var(--dim)}
+.vec .r.rest .ar{visibility:hidden}
+
+/* ---- softmax table ----------------------------------------------------- */
+.sm{width:100%; border-collapse:collapse; font-family:"JetBrains Mono",monospace; font-size:.84rem}
+.sm th{
+  text-align:right; padding:.4rem .7rem; font-weight:500; font-size:.72rem;
+  color:var(--dim); border-bottom:1px solid var(--rule-2); white-space:nowrap;
+  transition:color .35s;
+}
+.sm th:first-child{text-align:left}
+.sm th.lit{color:var(--attn)}
+.sm td{text-align:right; padding:.38rem .7rem; border-bottom:1px solid var(--rule); color:var(--muted); font-variant-numeric:tabular-nums; transition:color .35s, opacity .35s}
+.sm td:first-child{text-align:left; color:var(--paper)}
+.sm td.off{opacity:0}
+.sm tr.top td{color:var(--paper)}
+.sm tr.top td.p{color:var(--attn)}
+.sm tfoot td{border-bottom:0; color:var(--dim); font-size:.78rem; padding-top:.6rem}
+.sm tfoot td.z{color:var(--paper)}
+.smnote{margin-top:.9rem; min-height:2.6rem; font-size:.84rem; color:var(--muted); line-height:1.45; max-width:40rem}
+.smnote b{color:var(--paper)} .smnote .a{color:var(--attn); font-weight:600}
+.eq{font-family:"JetBrains Mono",monospace; font-size:.95rem; color:var(--muted); background:var(--ink-2); border:1px solid var(--rule); padding:.7rem .9rem; display:inline-block}
+.eq .a{color:var(--attn)} .eq .z{color:var(--paper)}
+
+/* ---- toy vs real scale table ------------------------------------------- */
+.scale{display:flex; flex-direction:column; gap:2px; font-family:"JetBrains Mono",monospace; font-size:.78rem}
+.scale .r{display:grid; grid-template-columns:1fr 3.2rem 4.2rem; gap:.5rem; align-items:baseline;
+  padding:.34rem .7rem; background:var(--ink-2)}
+.scale .r.h{background:none; color:var(--dim); font-size:.68rem; padding:.1rem .7rem}
+.scale .r .k{color:var(--muted)}
+.scale .r .toy{color:var(--ffn); text-align:right}
+.scale .r .real{color:var(--dim); text-align:right}
+
+/* ---- the residual stream, as a lane ------------------------------------
+   The lane runs unbroken from the lookup to the logits. Each sublayer is a
+   detour off it: a branch up into the box, and the box's output added back
+   at a ⊕ further along. Nothing passes *through* a sublayer.
+   --------------------------------------------------------------------- */
+.resid{display:block; width:100%; max-width:33rem; height:auto; margin-top:.9rem}
+.resid .lane{fill:var(--void); stroke:var(--rule-2); stroke-width:1; transition:stroke .5s, fill .5s}
+.resid .tip{fill:var(--rule-2); transition:fill .5s}
+.resid.keep .lane{stroke:var(--paper); fill:rgba(232,241,243,.05)}
+.resid.keep .tip{fill:var(--paper)}
+.resid .hlbl{fill:var(--paper); font:600 13px "JetBrains Mono",monospace}
+.resid .cap{fill:var(--dim); font:11px "JetBrains Mono",monospace}
+.resid .cap.end{text-anchor:end}
+.resid .brk{fill:none; stroke:var(--rule-2); stroke-width:1}
+.resid .brkl{fill:var(--dim); font:11px "JetBrains Mono",monospace; text-anchor:middle}
+.resid .sub{opacity:.28; transition:opacity .5s var(--ease)}
+.resid .sub.on{opacity:1}
+.resid .br{fill:none; stroke:var(--dim); stroke-width:1.5; transition:stroke .5s}
+.resid .ah{fill:var(--dim); transition:fill .5s}
+.resid .bx{fill:var(--ink-2); stroke:var(--dim); stroke-width:1; transition:stroke .5s, fill .5s}
+.resid .bxl{fill:var(--muted); font:13px "JetBrains Mono",monospace; text-anchor:middle; transition:fill .5s}
+.resid .plus circle{fill:var(--ink); stroke:var(--dim); stroke-width:1.5; transition:stroke .5s}
+.resid .plus path{fill:none; stroke:var(--muted); stroke-width:1.5; transition:stroke .5s}
+.resid .sub.a.on .br,.resid .sub.a.on .bx,.resid .sub.a.on .plus circle,.resid .sub.a.on .plus path{stroke:var(--attn)}
+.resid .sub.a.on .bx{fill:var(--attn-soft)}
+.resid .sub.a.on .bxl,.resid .sub.a.on .ah{fill:var(--attn)}
+.resid .sub.f.on .br,.resid .sub.f.on .bx,.resid .sub.f.on .plus circle,.resid .sub.f.on .plus path{stroke:var(--ffn)}
+.resid .sub.f.on .bx{fill:var(--ffn-soft)}
+.resid .sub.f.on .bxl,.resid .sub.f.on .ah{fill:var(--ffn)}
+
+/* the same thing written as a sum: one term per sublayer, h0 never leaves */
+.sum{display:flex; align-items:baseline; gap:.4rem; flex-wrap:wrap; margin-top:1rem;
+  font-family:"JetBrains Mono",monospace; font-size:.98rem}
+.sum .eql{color:var(--dim)}
+.sum .t0{color:var(--paper); padding:.05rem .25rem; border-bottom:2px solid transparent; transition:border-color .45s, background .45s}
+.sum.keep .t0{border-color:var(--paper); background:rgba(232,241,243,.06)}
+.sum .t{opacity:0; transform:translateY(.3rem); transition:opacity .45s var(--ease), transform .45s var(--ease)}
+.sum .t.on{opacity:1; transform:none}
+.sum .t.a{color:var(--attn)} .sum .t.f{color:var(--ffn)}
+
+/* ---- the attention calculation, as a chain of shapes -------------------
+   One box per step. The shape is the whole story: everything is one vector
+   per token except the (5, 5) in the middle, which is the only object in
+   the model with a token on both axes — so it is the only amber one.
+   --------------------------------------------------------------------- */
+.pipe{display:flex; align-items:stretch; gap:.35rem; flex-wrap:wrap; margin-top:1rem}
+.pstep{
+  display:flex; flex-direction:column; gap:.22rem; padding:.5rem .65rem; min-width:6rem;
+  background:var(--ink-2); border:1px solid var(--rule); border-top:2px solid var(--rule-2);
+  opacity:.26; transition:opacity .45s var(--ease), border-color .45s, background .45s;
+}
+.pstep.on{opacity:1}
+.pstep.now{border-top-color:var(--attn); background:var(--attn-soft)}
+.pstep .op{font-family:"JetBrains Mono",monospace; font-size:.8rem; color:var(--paper); white-space:nowrap}
+.pstep .sh{font-family:"JetBrains Mono",monospace; font-size:.74rem; color:var(--muted)}
+.pstep .sh.tt{color:var(--attn)}
+.pstep .cp{font-size:.68rem; color:var(--dim); line-height:1.3; max-width:10ch}
+.parrow{align-self:center; color:var(--rule-2); font-size:.85rem}
+
+/* ---- attention weight matrix ------------------------------------------- */
+.amat{display:inline-flex; flex-direction:column; gap:3px; font-family:"JetBrains Mono",monospace; font-size:.74rem}
+.amrow{display:flex; align-items:center; gap:3px; transition:opacity .45s var(--ease)}
+.amrow.off{opacity:0}
+.amrow .rk{width:4.6rem; text-align:right; padding-right:.5rem; color:var(--muted); transition:color .4s}
+.amcell{width:3.5rem; height:1.85rem; display:flex; align-items:center; justify-content:center;
+  background:var(--ink-2); color:var(--paper); outline:1px solid transparent; outline-offset:-1px;
+  transition:background .5s var(--ease), color .4s, outline-color .4s}
+.amcell.zero{background:var(--void); color:var(--dim)}
+.amcell.mask{outline-color:var(--dim)}
+.amhead .rk{color:var(--dim)}
+.amhead .amcell{background:none; color:var(--dim); height:1.2rem}
+
+/* ---- the ffn, one token wide ------------------------------------------- */
+.flow{display:flex; flex-direction:column; gap:.85rem}
+.frow{display:flex; align-items:center; gap:.6rem; transition:opacity .45s var(--ease)}
+.frow.off{opacity:.1}
+.frow .fl{width:4.6rem; text-align:right; font-family:"JetBrains Mono",monospace; font-size:.72rem; color:var(--muted)}
+.fcells{display:flex; gap:3px}
+.fcells i{width:1.1rem; height:1.45rem; background:var(--ffn); transition:background .45s var(--ease)}
+.fcells i.dead{background:var(--void); outline:1px solid var(--rule); outline-offset:-1px}
+.frow .fw{font-family:"JetBrains Mono",monospace; font-size:.7rem; color:var(--dim); white-space:nowrap}
+
+/* ---- the two jobs ------------------------------------------------------ */
+.jobs{display:grid; grid-template-columns:1fr 1fr; gap:1.1rem; max-width:44rem}
+.job{display:flex; flex-direction:column; gap:.55rem; padding:1rem 1.1rem;
+  background:var(--ink-2); border:1px solid var(--rule); border-top:2px solid var(--attn)}
+.job.mint{border-top-color:var(--ffn)}
+.job .t{font-size:1rem; font-weight:600; color:var(--paper); line-height:1.25}
+.job .d{font-size:.84rem; color:var(--muted); line-height:1.45}
+.job .m{font-family:"JetBrains Mono",monospace; font-size:.72rem; color:var(--attn); line-height:1.6; margin-top:auto}
+.job.mint .m{color:var(--ffn)}
+
+@media (max-width:900px){
+  .cols,.cols.wide,.cols.even{grid-template-columns:1fr; gap:1.3rem}
+  .slide{padding:4.4rem 1.4rem 2.6rem}
+  h1{font-size:2rem} h2{font-size:1.6rem}
+  .jobs{grid-template-columns:1fr}
+  .amcell{width:2.7rem}
+}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms !important; transition-duration:.01ms !important}
+}
+</style>
+</head>
+<body>
+
+<header class="rail">
+  <button data-k="idx" aria-label="Open slide list">Slides</button>
+  <div class="rail-where">
+    <span class="rail-sec" id="railSec">00</span>
+    <span class="rail-title" id="railTitle"></span>
+  </div>
+  <div class="rail-spacer"></div>
+  <div class="spine" id="spine" aria-hidden="true"></div>
+  <span class="count"><b id="cNow">1</b>/<span id="cAll">13</span></span>
+</header>
+
+<div class="scrim" id="scrim"></div>
+
+<nav class="idx" id="idx" aria-label="Slide list">
+  <div class="idx-head">
+    <h3>Slides</h3>
+    <span><kbd>S</kbd> to toggle</span>
+  </div>
+  <div class="idx-list" id="idxList"></div>
+</nav>
+
+<main class="deck" id="deck">
+
+<!-- ======================= 0 · INTRODUCTION ======================= -->
+<section class="slide title-slide" data-sec="0" data-title="A transformer, from the inside"
+  data-anim="hero" data-note="Open on the picture, not the architecture. A distribution over 151,936 tokens collapses to one choice. Everything that follows exists to produce that.">
+  <div>
+    <h1>A transformer, from the inside</h1>
+    <p class="lede"><b>which token comes next?</b></p>
+  </div>
+  <div>
+    <div class="hero-field" id="heroField"></div>
+    <div class="hero-foot">
+      <span class="hero-meta">prompt: "The capital of France is"</span>
+      <span class="hero-win" id="heroWin">&rarr; ' Paris'  p = 0.316</span>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-sec="0" data-title="Three things to take away"
+  data-note="Set expectations. Name the colour code now: amber is information moving between tokens, mint is a token working alone. It holds for the whole deck.">
+  <div>
+    <h2>Three things to take away</h2>
+  </div>
+  <div class="cols">
+    <div class="stage">
+      <div class="agenda">
+        <div class="ag one"><div class="g">one</div><div>
+          <div class="h">How data flows through the model</div>
+          <div class="d"></div></div></div>
+        <div class="ag two"><div class="g">two</div><div>
+          <div class="h">How attention relates a token to the ones before it</div>
+          <div class="d"></div></div></div>
+        <div class="ag three"><div class="g">three</div><div>
+          <div class="h">What the feed-forward network does</div>
+          <div class="d"></div></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================= 1 · THE SHAPE OF THE MODEL ======================= -->
+<section class="slide" data-sec="1" data-title="Five numbers decide every shape" data-anim="cfg" data-steps="6"
+  data-note="Real config.json from Qwen2.5-0.5B. Walk the five keys; the last one, num_key_value_heads=2, is the one people have never looked at. Land on the shapes line.">
+  <div>
+    <h2>Understand the Shape of a Transformer</h2>
+    <p class="lede">Straight out of Qwen2.5-0.5B <code>config.json</code>. Every tensor in the forward pass gets its dimensions from these.</p>
+  </div>
+  <div class="cols wide">
+    <div class="stage">
+      <div class="cfg" id="cfgList"></div>
+      <div class="ctl"><span class="st" id="cfgNote">press &rarr;</span></div>
+    </div>
+    <div class="side" id="cfgPanels"></div>
+  </div>
+</section>
+
+<!-- ======================= 2 · THE SCRIPT ======================= -->
+<section class="slide" data-sec="2" data-title="The whole thing is sixteen lines" data-anim="walk"
+  data-note="Show the whole program before explaining any of it. Four phases: load, tokenize, run once, read the answer. Don't explain anything yet.">
+  <div>
+    <h2>A complete forward pass</h2>
+    <p class="lede">with <b> Huggingface Transformers.</b></p>
+  </div>
+  <div class="cols wide">
+    <div class="stage">
+      <div class="code" data-code></div>
+    </div>
+    <div class="side">
+      <ul>
+        <li><b>1&ndash;6</b> &nbsp;load</li>
+        <li><b>7&ndash;8</b> &nbsp;tokenize</li>
+        <li><b>9&ndash;10</b> &nbsp;run, once</li>
+        <li><b>11&ndash;16</b> &nbsp;read the answer</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-sec="2" data-title="One line turns text into numbers" data-anim="walk" data-steps="2"
+  data-lit="tokload|tokload,tokcall"
+  data-note="">
+  <div>
+    <h2>One line turns text into numbers</h2>
+    <p class="lede"></p>
+  </div>
+  <div class="cols even">
+    <div class="stage"><div class="code" data-code></div></div>
+    <div class="side">
+      <div class="say" data-at="0">Text in. <b>Integers out.</b> Nothing else crosses this line.</div>
+      <div class="trace" data-at="1">"The capital of France is"
+   &darr;
+tensor([[ <span class="z">785, 6722, 315, 9625, 374</span> ]])</div>
+      <div class="fine" data-at="1"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================= 3 · FROM TEXT TO VECTORS ======================= -->
+<section class="slide" data-sec="3" data-title="Text becomes numbers" data-anim="tokens" data-steps="3"
+  data-note="Real ids from the Qwen2.5 tokenizer. Note the leading spaces: ' capital' is one token including its space. One sentence on subwords, then move on.">
+  <div>
+    <h2>Text becomes numbers</h2>
+    <p class="lede">"vocab_size": 151,936</p>
+  </div>
+  <div class="cols wide">
+    <div class="stage">
+      <div class="chips" id="tokChips"></div>
+      <div class="ctl"><span class="st" id="tokNote">press &rarr;</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-sec="3" data-title="The embedding table is a lookup" data-anim="lookup" data-steps="3"
+  data-note="The key word is lookup: an array index, not a matrix multiply. 136M of the model's 494M parameters are this one table, and it is learned, not designed.">
+  <div>
+    <h2>The embedding table is a lookup</h2>
+    <p class="lede">"hidden_size": 896</p>
+  </div>
+  <div class="cols">
+    <div class="stage">
+      <div class="lookup">
+        <div class="table-col" id="lookupTable"></div>
+      </div>
+      <div class="ctl"><span class="st" id="lookupNote">press &rarr;</span></div>
+    </div>
+    <div class="side">
+      <pre><span class="c"># one indexing op</span>
+h0 = embed[<span class="a">token_ids</span>]</pre>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-sec="3" data-title="hidden_size is the width of the stream" data-anim="width" data-steps="4"
+  data-spine="attn"
+  data-note="896 is the one number that never changes. Every token, every layer, in and out: 896. Layers edit the contents, never the shape.">
+  <div>
+    <h2><code>hidden_size</code> is the width of the stream</h2>
+    <p class="lede">One vector per token, <b>896 numbers wide</b>.</p>
+  </div>
+  <div class="cols wide">
+    <div class="stage">
+      <div id="widthGrid"></div>
+      <div class="shape" id="widthShape" style="margin-top:1rem">press &rarr;</div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-sec="3" data-title="A word's vector doesn't know the sentence" data-anim="ctxfree"
+  data-note="The setup for everything that follows. The lookup is context-free; the 24 layers exist to fix that. Say it out loud: everything from here is how.">
+  <div>
+    <h2>Same word, same id, same 896 numbers</h2>
+    <p class="lede">&mdash; no matter what the sentence was about.</p>
+  </div>
+  <div class="cols">
+    <div class="stage">
+      <div class="twoup" id="ctxPanels"></div>
+      <div class="ctl"><span class="st" id="ctxNote" style="color:var(--attn)">the lookup cannot tell these apart</span></div>
+    </div>
+    <div class="side">
+      <div class="say">The whole job of the twenty-four layers is to make these <em>context-aware</em>.</div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-sec="3" data-title="Watching 'bank' move" data-anim="bank" data-steps="2"
+  data-note="Measured, not drawn: cosine similarity between the two 'bank' vectors. Exactly 1.000 at the lookup — the same table row, twice — and 0.806 after all 24 blocks. The plane is a cartoon; the numbers are real.">
+  <div>
+    <h2>Watching <code>'bank'</code> move</h2>
+    <p class="lede">Two sentences, one token id. Twenty-four blocks later the model is <b>no longer holding the same vector</b>.</p>
+  </div>
+  <div class="cols">
+    <div class="stage">
+      <div class="plane" id="bankPlane"></div>
+      <div class="ctl"><span class="st" id="bankNote">press &rarr;</span></div>
+    </div>
+    <div class="side">
+      <div class="readout">
+        <div class="ro"><div class="n" id="bankSim">1.000</div><div class="l" id="bankSimL">cosine, the two 'bank' vectors, at the lookup</div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================= 4 · READING THE ANSWER ======================= -->
+<section class="slide" data-sec="4" data-title="Back to the last three lines" data-anim="walk" data-steps="2"
+  data-lit="logits|soft"
+  data-note="Return to the script. Two lines are left to explain: the one that picks a row of scores, and the one that turns scores into probabilities.">
+  <div>
+    <h2>Back to the last three lines</h2>
+    <p class="lede">The model has run. What comes out is <b>not</b> a word.</p>
+  </div>
+  <div class="cols even">
+    <div class="stage"><div class="code" data-code></div></div>
+    <div class="side">
+      <div class="trace" data-at="0">outputs.logits
+  shape <span class="a">[1, 5, 151936]</span>
+  batch, sequence, vocabulary</div>
+      <p data-at="1">Softmax turns those scores into <b>a distribution</b>.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-sec="4" data-title="A logit is an unnormalised score" data-anim="logits" data-steps="2"
+  data-note="One real number per vocabulary entry, per position. Unbounded, signed, no scale. Step 1: a few of the 151,936 raw scores.">
+  <div>
+    <h2>A logit is an unnormalised score</h2>
+    <p class="lede">One real number for <b>every entry in the vocabulary</b>, at every position.</p>
+    <p class="lede">How likely is each word (or token) to be the next one?</p>
+  </div>
+  <div class="cols wide">
+    <div class="stage">
+      <div class="vec" id="logitList" data-at="1"></div>
+    </div>
+    <div class="side">
+      <div class="trace" data-at="0">outputs.logits        <span class="a">[1, 5, 151936]</span>
+            [0, -1, :] &rarr; <span class="a">[151936]</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-sec="4" data-title="Softmax turns the scores into probabilities" data-anim="softmax" data-steps="2"
+  data-note="One move only: the same four tokens, logits on the left, probabilities on the right. Paris is 31.6% and not 99% because the other 151,932 tokens hold the rest of the mass.">
+  <div>
+    <h2>Softmax turns the scores into probabilities</h2>
+    <p class="lede">that add up to 100%.</p>
+  </div>
+  <div class="cols wide">
+    <div class="stage">
+      <div class="eq" id="smEq">p<sub>i</sub> = exp(&#8467;<sub>i</sub>) / <span class="a">&Sigma;</span><sub>j</sub> exp(&#8467;<sub>j</sub>)</div>
+      <table class="sm" id="smTable" style="margin-top:1rem"></table>
+      <div class="smnote" id="smNote">press &rarr;</div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================= 5 · INSIDE THE BLOCK ======================= -->
+<section class="slide" data-sec="5" data-title="A model small enough to read" data-anim="toy" data-steps="3"
+  data-lit="dims|look|run"
+  data-note="Switch models: same sentence, from the real 0.5B to a toy with exactly the same flow. The same 5 tokens, but 8 channels, 2 heads, 2 layers — small enough that every number can be printed. Weights are random, so the predictions are noise; the shapes and the flow are a real decoder's.">
+  <div>
+    <h2>A model small enough to read</h2>
+    <p class="lede">Same sentence, same flow, smaller numbers. Five tokens, eight channels.</p>
+  </div>
+  <div class="cols wide">
+    <div class="stage">
+      <div class="code" data-code></div>
+    </div>
+    <div class="side">
+      <div class="scale">
+        <div class="r h"><span></span><span class="toy">toy</span><span class="real">Qwen</span></div>
+        <div class="r"><span class="k">tokens</span><span class="toy">5</span><span class="real">5</span></div>
+        <div class="r"><span class="k">channels</span><span class="toy">8</span><span class="real">896</span></div>
+        <div class="r"><span class="k">heads</span><span class="toy">2</span><span class="real">14</span></div>
+        <div class="r"><span class="k">layers</span><span class="toy">2</span><span class="real">24</span></div>
+      </div>
+      <div class="fine" data-at="2">Random weights, so the <em>values</em> are meaningless. The shapes and the flow are exactly a real decoder's.</div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-sec="5" data-title="Nothing passes through a layer" data-anim="stack" data-steps="5"
+  data-lit="def|attn|ffn|attn|ffn"
+  data-note="The one picture to leave them with. The lane is h: one vector per token, running the whole length of the model. A sublayer is a detour off the lane, not a station on it — it reads the lane, works out an edit, and the edit is added back at the plus. By the last step the sum underneath is complete: h0 is still one of its terms.">
+  <div>
+    <h2>Nothing passes <em>through</em> a layer</h2>
+    <p class="lede">One vector per token runs the whole length of the model. Each sublayer <b>reads it, works out an edit, and adds the edit back</b>.</p>
+  </div>
+  <div class="cols">
+    <div class="stage">
+      <div class="code" data-code></div>
+      <svg class="resid" id="residSvg" viewBox="0 0 560 200" role="img"
+        aria-label="A lane runs from the lookup to the logits. Four sublayers branch off it and add their output back at a plus.">
+        <!-- the lane: h, never cut -->
+        <rect class="lane" x="6" y="156" width="534" height="22" rx="2"/>
+        <polygon class="tip" points="540,158 554,167 540,176"/>
+        <text class="hlbl" x="16" y="172">h</text>
+        <text class="cap" x="6" y="194">(5, 8) from the lookup</text>
+        <text class="cap end" x="554" y="194">still (5, 8), on to the logits</text>
+        <!-- the block, twice -->
+        <path class="brk" d="M 50,42 V 32 H 270 V 42"/>
+        <text class="brkl" x="160" y="24">layer 0</text>
+        <path class="brk" d="M 290,42 V 32 H 510 V 42"/>
+        <text class="brkl" x="400" y="24">layer 1</text>
+        <g class="sub a" data-sub="0">
+          <path class="br" d="M 50,156 V 71 H 60"/><polygon class="ah" points="60,67 66,71 60,75"/>
+          <rect class="bx" x="66" y="50" width="68" height="42" rx="2"/>
+          <text class="bxl" x="100" y="76">attn</text>
+          <path class="br" d="M 134,71 H 150 V 148"/><polygon class="ah" points="146,148 154,148 150,156"/>
+          <g class="plus"><circle cx="150" cy="167" r="9"/><path d="M 145,167 H 155 M 150,162 V 172"/></g>
+        </g>
+        <g class="sub f" data-sub="1">
+          <path class="br" d="M 170,156 V 71 H 180"/><polygon class="ah" points="180,67 186,71 180,75"/>
+          <rect class="bx" x="186" y="50" width="68" height="42" rx="2"/>
+          <text class="bxl" x="220" y="76">ffn</text>
+          <path class="br" d="M 254,71 H 270 V 148"/><polygon class="ah" points="266,148 274,148 270,156"/>
+          <g class="plus"><circle cx="270" cy="167" r="9"/><path d="M 265,167 H 275 M 270,162 V 172"/></g>
+        </g>
+        <g class="sub a" data-sub="2">
+          <path class="br" d="M 290,156 V 71 H 300"/><polygon class="ah" points="300,67 306,71 300,75"/>
+          <rect class="bx" x="306" y="50" width="68" height="42" rx="2"/>
+          <text class="bxl" x="340" y="76">attn</text>
+          <path class="br" d="M 374,71 H 390 V 148"/><polygon class="ah" points="386,148 394,148 390,156"/>
+          <g class="plus"><circle cx="390" cy="167" r="9"/><path d="M 385,167 H 395 M 390,162 V 172"/></g>
+        </g>
+        <g class="sub f" data-sub="3">
+          <path class="br" d="M 410,156 V 71 H 420"/><polygon class="ah" points="420,67 426,71 420,75"/>
+          <rect class="bx" x="426" y="50" width="68" height="42" rx="2"/>
+          <text class="bxl" x="460" y="76">ffn</text>
+          <path class="br" d="M 494,71 H 510 V 148"/><polygon class="ah" points="506,148 514,148 510,156"/>
+          <g class="plus"><circle cx="510" cy="167" r="9"/><path d="M 505,167 H 515 M 510,162 V 172"/></g>
+        </g>
+      </svg>
+      <div class="sum" id="stackSum">
+        <span class="eql">h =</span>
+        <span class="t0">h<sub>0</sub></span>
+        <span class="t a" data-t="1">+ attn<sub>0</sub></span>
+        <span class="t f" data-t="2">+ ffn<sub>0</sub></span>
+        <span class="t a" data-t="3">+ attn<sub>1</sub></span>
+        <span class="t f" data-t="4">+ ffn<sub>1</sub></span>
+      </div>
+      <div class="ctl"><span class="st" id="stackNote">press &rarr;</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================= 6 · ATTENTION ======================= -->
+<section class="slide sect-slide" data-sec="6" data-title="Attention" data-spine="attn"
+  data-note="Section break. Say the one line and move on: this is the only part of the model where one token can see another. Everything else — the lookup, the feed-forward network, the softmax at the end — works on one token at a time.">
+  <div class="sect">
+    <div class="n">SECTION 06</div>
+    <h1>Attention</h1>
+    <p class="lede">where one token can <span class="attn">see another</span>.</p>
+    <div class="formula">
+      <span>Attention(Q, K, V) =</span>
+      <span>softmax</span>
+      <span class="br">(</span>
+      <span class="frac">
+        <span class="num a">QK<sup>T</sup></span>
+        <span class="den">&radic;<span class="rad">d<sub>k</sub></span></span>
+      </span>
+      <span class="br">)</span>
+      <span>V</span>
+    </div>
+    <div class="ref">Vaswani et al., 2017 &mdash; <em>Attention Is All You Need</em></div>
+  </div>
+</section>
+
+<section class="slide" data-sec="6" data-title="The attention calculation" data-anim="attncalc" data-steps="5"
+  data-lit="qkv|scores|mask|soft|out"
+  data-spine="attn"
+  data-note="The whole of attention in five short lines. Walk the chain of shapes, not the arithmetic: one vector per token in, a 5 by 5 table of scores in the middle, one vector per token out. The 5 by 5 is the only object in the model with a token on both axes — that is the entire reason attention can move information between positions.">
+  <div>
+    <h2>The calculation, start to finish</h2>
+    <p class="lede">Three matrices, one table of scores, one weighted average. <b>The shapes tell the story.</b></p>
+  </div>
+  <div class="cols">
+    <div class="stage">
+      <div class="code" data-code></div>
+      <div class="pipe" id="attnPipe">
+        <div class="pstep" data-p="0"><span class="op">q k v</span><span class="sh">5 &times; 8</span><span class="cp">three views of x</span></div>
+        <span class="parrow">&rarr;</span>
+        <div class="pstep" data-p="1"><span class="op">q @ k&#7488;</span><span class="sh tt">5 &times; 5</span><span class="cp">token &times; token</span></div>
+        <span class="parrow">&rarr;</span>
+        <div class="pstep" data-p="2"><span class="op">mask</span><span class="sh tt">5 &times; 5</span><span class="cp">hide the future</span></div>
+        <span class="parrow">&rarr;</span>
+        <div class="pstep" data-p="3"><span class="op">softmax</span><span class="sh tt">5 &times; 5</span><span class="cp">rows sum to 1</span></div>
+        <span class="parrow">&rarr;</span>
+        <div class="pstep" data-p="4"><span class="op">@ v</span><span class="sh">5 &times; 8</span><span class="cp">back to the stream</span></div>
+      </div>
+      <div class="ctl"><span class="st" id="calcNote">press &rarr;</span></div>
+    </div>
+    <div class="side">
+      <div class="say">The only new object is the <span class="attn">5 &times; 5</span> table &mdash; one number for every pair of tokens. In and out, it is still one vector per token.</div>
+      <div class="fine" data-at="1"><code>/ sqrt(d)</code> only keeps the scores in a range where softmax isn't saturated. It is housekeeping, not an idea.</div>
+      <div class="fine" data-at="4">Shown for one head. The toy runs 2 of these side by side; Qwen2.5-0.5B runs 14.</div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-sec="6" data-title="Attention: who reads whom" data-anim="attnmap" data-steps="3"
+  data-spine="attn"
+  data-note="Real weights from the toy run, layer 0, head 0. Rows are the token asking, columns the tokens it can read. Two beats: every row is one token's weighted average, and the blank half is the causal mask. Skip the arithmetic.">
+  <div>
+    <h2>Attention: who reads whom</h2>
+    <p class="lede">Every token asks the tokens before it <b>how much of you should I take?</b></p>
+  </div>
+  <div class="cols">
+    <div class="stage">
+      <div class="amat" id="amat"></div>
+      <div class="ctl"><span class="st" id="attnNote">press &rarr;</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================= 7 · THE FEED-FORWARD NETWORK ======================= -->
+<section class="slide sect-slide" data-sec="7" data-title="Feed-forward network" data-spine="ffn"
+  data-note="Second section break, and the mirror of the first. Attention was the only place tokens meet; everything in this half happens inside one token. Same paper, section 3.3 — two matrices with a bend between them.">
+  <div class="sect ffn">
+    <div class="n">SECTION 07</div>
+    <h1>Feed-forward network</h1>
+    <p class="lede">where each token thinks <span class="ffn">on its own</span>.</p>
+    <div class="pair">
+      <div class="pi">
+        <div class="pl">the paper</div>
+        <div class="formula">
+          <span>FFN(x) =</span>
+          <span class="f">max(0, xW<sub>1</sub> + b<sub>1</sub>)</span>
+          <span>W<sub>2</sub> + b<sub>2</sub></span>
+        </div>
+        <div class="ref">Vaswani et al., 2017 &mdash; <em>Attention Is All You Need</em></div>
+      </div>
+      <div class="pi">
+        <div class="pl">the code</div>
+        <pre>hidden = x @ b.W_in          <span class="c"># widen   8 &rarr; 16</span>
+hidden = <span class="f">torch.relu(hidden)</span>  <span class="c"># bend</span>
+out    = hidden @ b.W_out    <span class="c"># narrow  16 &rarr; 8</span></pre>
+        <div class="ref">transformer_core_explained.py &middot; ffn()</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-sec="7" data-title="The feed-forward network thinks alone" data-anim="ffnflow" data-steps="4"
+  data-spine="ffn"
+  data-note="The one thing to take away: there is no token axis in this function. Row i of the output depends on row i of the input and nothing else. Widen, bend, narrow. Two thirds of the parameters live here.">
+  <div>
+    <h2>The feed-forward network thinks alone</h2>
+    <p class="lede">Widen, bend, narrow &mdash; one token at a time. <b>No token ever looks at another here.</b></p>
+  </div>
+  <div class="cols">
+    <div class="stage">
+      <div class="flow" id="ffnFlow"></div>
+      <div class="ctl"><span class="st" id="ffnNote">press &rarr;</span></div>
+    </div>
+    <div class="side">
+      <div class="say ffn">Attention collects. This is where a token <b>does something</b> with what it collected.</div>
+      <div class="trace" data-at="3">ffn(all 5 tokens)[2]
+ffn(just <span class="s">"of"</span>, alone)[0]
+  max diff <span class="f">2.4e-07</span></div>
+      <div class="fine" data-at="3">In Qwen2.5-0.5B this widens 896 &rarr; 4864 and back. About two thirds of the model's parameters sit in these two matrices.</div>
+    </div>
+  </div>
+</section>
+
+<section class="slide" data-sec="7" data-title="Two jobs, twenty-four times"
+  data-note="Close on the colour code. Experiment 2 from the toy run: perturb token 1, 'capital', then look at position 3, 'France'. The FFN there does not move at all; attention does. That is the whole division of labour, and it repeats 24 times.">
+  <div>
+    <h2>Two jobs, twenty-four times</h2>
+  </div>
+  <div class="cols wide">
+    <div class="stage">
+      <div class="jobs">
+        <div class="job">
+          <div class="t">Attention</div>
+          <div class="d">Which words are related to each other?</div>
+        </div>
+        <div class="job mint">
+          <div class="t">Feed-forward</div>
+          <div class="d">Process the information inside each word.</div>
+        </div>
+      </div>
+      <div class="ctl"><span class="st">24 blocks &times; 2 sublayers = <b>48 edits</b> to the stream, then one softmax</span></div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<div class="prog"><i id="progBar"></i></div>
+<div class="nav">
+  <button data-k="prev" aria-label="Previous">&larr;</button>
+  <button data-k="next" aria-label="Next">&rarr;</button>
+</div>
+<aside class="notes" id="notes">
+  <h4>Say this</h4>
+  <p id="notesText"></p>
+</aside>
+
+<script>
+/* ===========================================================================
+   REAL NUMBERS.
+   Everything below came out of Qwen/Qwen2.5-0.5B on the CPU, fp32, with the
+   prompt "The capital of France is" — no invented values anywhere in this deck.
+   ========================================================================= */
+const CFG = {
+  hidden_size: 896, intermediate_size: 4864, num_hidden_layers: 24,
+  num_attention_heads: 14, num_key_value_heads: 2, vocab_size: 151936,
+  head_dim: 64, params: 494032768, embed_params: 136134656
+};
+
+const PROMPT_TOKENS = [["The",785],[" capital",6722],[" of",315],[" France",9625],[" is",374]];
+
+/* Softmax, four tokens from the real run. Display strings, not floats, so what
+   is on the slide is exactly what the arithmetic gives — no rounding
+   surprises. Probabilities are over the whole 151,936-entry vocabulary
+   (Σ exp = 3.169), so they match the script's output, not a softmax over
+   these four rows alone. Columns: label, logit, probability.                */
+const SM_WORDS = {
+  rows:[["' Paris'","17.843","0.315588"],
+        ["' London'","12.014","0.000928"],
+        ["' Tokyo'","8.250","0.0000215"],
+        ["' cheese'","3.300","0.00000015"]],
+  top:0
+};
+
+/* ---------------------------------------------------------------------------
+   01_forward_pass.py, verbatim with comments stripped. Blank entries are blank
+   lines and take no number, so the count is the real statement count: sixteen.
+   `g` is the spotlight group; slides name the groups they light in data-lit.
+   ------------------------------------------------------------------------- */
+const FP = [
+  {g:"imports",   t:'<span class="k">import</span> torch'},
+  {g:"imports",   t:'<span class="k">from</span> transformers <span class="k">import</span> AutoTokenizer, AutoModelForCausalLM'},
+  {},
+  {g:"name",      t:'model_name = <span class="s">"Qwen/Qwen2.5-0.5B"</span>'},
+  {g:"tokload",   t:'tokenizer = AutoTokenizer.from_pretrained(model_name)'},
+  {g:"modelload", t:'model = AutoModelForCausalLM.from_pretrained(model_name)'},
+  {g:"eval",      t:'model.eval()'},
+  {},
+  {g:"tokcall",   t:'prompt = <span class="s">"The capital of France is"</span>'},
+  {g:"tokcall",   t:'inputs = tokenizer(prompt, return_tensors=<span class="s">"pt"</span>)'},
+  {},
+  {g:"nograd",    t:'<span class="k">with</span> torch.no_grad():'},
+  {g:"fwd",       t:'    outputs = model(**inputs)'},
+  {},
+  {g:"logits",    t:'next_token_logits = outputs.logits[<span class="n">0</span>, <span class="n">-1</span>, :]'},
+  {g:"soft",      t:'probs = torch.softmax(next_token_logits, dim=<span class="n">-1</span>)'},
+  {g:"topk",      t:'top_probs, top_ids = torch.topk(probs, k=<span class="n">10</span>)'},
+  {},
+  {g:"print",     t:'<span class="k">for</span> token_id, prob <span class="k">in</span> zip(top_ids, top_probs):'},
+  {g:"print",     t:'    token = tokenizer.decode([token_id.item()])'},
+  {g:"print",     t:'    print(repr(token), round(prob.item(), <span class="n">4</span>))'}
+];
+
+/* ---------------------------------------------------------------------------
+   transformer_core_explained.py — the toy. Same sentence and same flow as the
+   real model, with everything that isn't the flow deleted: 5 tokens, 8
+   channels, 2 heads, 2 layers. Same `g`/`data-lit` convention as FP above.
+   ------------------------------------------------------------------------- */
+const CORE = [
+  {g:"toks", t:'TOKENS   = [<span class="s">"The"</span>, <span class="s">"capital"</span>, <span class="s">"of"</span>, <span class="s">"France"</span>, <span class="s">"is"</span>]'},
+  {},
+  {g:"dims", t:'D_MODEL  = <span class="n">8</span>     <span class="k"># Qwen2.5-0.5B: 896</span>'},
+  {g:"dims", t:'N_HEADS  = <span class="n">2</span>     <span class="k">#                14</span>'},
+  {g:"dims", t:'N_LAYERS = <span class="n">2</span>     <span class="k">#                24</span>'},
+  {},
+  {g:"make", t:'blocks = [random_block(gen) <span class="k">for</span> _ <span class="k">in</span> range(N_LAYERS)]'},
+  {g:"make", t:'embed  = torch.randn(len(VOCAB), D_MODEL)'},
+  {},
+  {g:"look", t:'token_ids = [VOCAB.index(t) <span class="k">for</span> t <span class="k">in</span> TOKENS]'},
+  {g:"look", t:'h0 = embed[token_ids]         <span class="k"># (5, 8)</span>'},
+  {},
+  {g:"run",  t:'h = run_stack(h0, blocks)     <span class="k"># (5, 8)</span>'}
+];
+
+/* run_stack, verbatim minus the tracing. The whole stack, five lines. */
+const STACK = [
+  {g:"def",  t:'<span class="k">def</span> run_stack(h, blocks):'},
+  {g:"def",  t:'    <span class="k">for</span> b <span class="k">in</span> blocks:'},
+  {g:"attn", t:'        h = h + attention(h, b)   <span class="k"># between tokens</span>'},
+  {g:"ffn",  t:'        h = h + ffn(h, b)         <span class="k"># inside a token</span>'},
+  {g:"def",  t:'    <span class="k">return</span> h'}
+];
+
+/* attention(), with the head split and the tracing taken out. Five
+   statements: three projections, the score table, the mask, the softmax,
+   the weighted average.                                                   */
+const ATTN = [
+  {g:"qkv",    t:'q = x @ W_q    <span class="k"># what am I after?</span>'},
+  {g:"qkv",    t:'k = x @ W_k    <span class="k"># what do I offer?</span>'},
+  {g:"qkv",    t:'v = x @ W_v    <span class="k"># what do I pass on?</span>'},
+  {},
+  {g:"scores", t:'scores  = q @ k.T / sqrt(d)      <span class="k"># (5, 5)</span>'},
+  {g:"mask",   t:'scores  = scores.masked_fill(causal, -inf)'},
+  {g:"soft",   t:'weights = softmax(scores, dim=<span class="n">-1</span>)'},
+  {},
+  {g:"out",    t:'out = weights @ v                <span class="k"># (5, 8)</span>'}
+];
+
+const TOY_TOKENS = ["The","capital","of","France","is"];
+
+/* =========================== SMALL HELPERS ============================== */
+const $  = (s,r=document)=>r.querySelector(s);
+const $$ = (s,r=document)=>[...r.querySelectorAll(s)];
+const el = (t,c,x)=>{const n=document.createElement(t); if(c)n.className=c; if(x!=null)n.textContent=x; return n;};
+const CALM = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const sleep = ms => new Promise(r=>setTimeout(r, CALM?0:ms));
+
+/* ===========================================================================
+   ANIMATION REGISTRY
+   Each entry: build(root) once, then step(root, s) for every state change.
+   step() is idempotent — you can land on any step from any direction.
+   ========================================================================= */
+const ANIM = {};
+
+/* ---- hero: a distribution collapsing onto one token --------------------- */
+ANIM.hero = {
+  build(){
+    const f=$("#heroField"); f.innerHTML="";
+    const N=180, win=Math.floor(N*0.62);
+    for(let i=0;i<N;i++){
+      const b=el("i");
+      b.style.height=(8+Math.random()*26)+"%";
+      if(i===win) b.dataset.win="1";
+      f.appendChild(b);
+    }
+    f.dataset.state="flat";
+  },
+  async step(){
+    const f=$("#heroField");
+    if(f.dataset.state==="done") return;
+    f.dataset.state="done";
+    await sleep(380);
+    $$("#heroField i").forEach(b=>{
+      if(b.dataset.win){ b.classList.add("win"); b.style.height="100%"; }
+      else { b.style.height=(1+Math.random()*4)+"%"; b.style.opacity=".28"; }
+    });
+    $("#heroWin").classList.add("on");
+  },
+  reset(){ ANIM.hero.build(); $("#heroWin").classList.remove("on"); }
+};
+
+/* ---- the config ---------------------------------------------------------
+   Five real keys, lit one at a time, each with its own panel in the margin.
+   The panels are built once and toggled, so stepping stays idempotent.
+   ----------------------------------------------------------------------- */
+ANIM.cfg = {
+  keys:[
+    ["num_hidden_layers","24","layers"],
+    ["hidden_size","896","hidden"],
+    ["num_attention_heads","14","heads"],
+    ["num_key_value_heads","2","kv"],
+  ],
+  build(root){
+    const list=$("#cfgList", root); list.innerHTML="";
+    const mk=(k,v,g,cls)=>{
+      const r=el("div","row"+(cls?" "+cls:""));
+      if(g) r.dataset.g=g;
+      r.append(el("div","key",k), el("div","val",v));
+      list.appendChild(r);
+    };
+    mk('"num_hidden_layers":',"24,","layers");
+    mk('"hidden_size":',"896,","hidden");
+    mk('"num_attention_heads":',"14,","heads");
+    mk('"num_key_value_heads":',"2,","kv");
+    mk("head_dim = 896 / 14 =","64","headdim","derived");
+    mk('"vocab_size":',"151936","other");
+
+    const host=$("#cfgPanels", root); host.innerHTML="";
+    const panel=(id,title,sub,body)=>{
+      const p=el("div","cfgpanel"); p.id="cfgp-"+id;
+      p.append(el("div","t",title), el("div","s",sub));
+      if(body) p.appendChild(body);
+      host.appendChild(p);
+      return p;
+    };
+    const ticks=el("div","ticks");
+    for(let i=0;i<24;i++) ticks.appendChild(el("i"));
+    panel("layers","The same block, 24 times.",
+      "One attention sublayer and one feed-forward sublayer per block. 48 edits to the stream.", ticks);
+
+    const row=el("div","rs");
+    const r=el("div","rs-row"); r.appendChild(el("div","rs-tok","' France'"));
+    for(let j=0;j<13;j++) r.appendChild(el("div","rs-ch"));
+    r.appendChild(el("div","rs-ell","… 896"));
+    row.appendChild(r);
+    panel("hidden","896 numbers per token.",
+      "The width of the residual stream. In at 896, out at 896, every layer.", row);
+
+    const pips=el("div","pips");
+    for(let i=0;i<14;i++) pips.appendChild(el("i"));
+    panel("heads","14 heads, 64 numbers each.",
+      "The 896 are sliced into 14 independent attention heads: 896 / 14 = 64. Nothing is duplicated.", pips);
+
+    const grp=el("div","grp");
+    for(let gi=0;gi<2;gi++){
+      const g=el("div","g");
+      g.appendChild(el("div","lab","kv group "+gi));
+      const qs=el("div","qs"); for(let i=0;i<7;i++) qs.appendChild(el("i"));
+      const kv=el("div","kv"); kv.appendChild(el("i"));
+      g.append(qs,kv); grp.appendChild(g);
+    }
+    panel("kv","14 queries, but only 2 keys and values.",
+      "Grouped-query attention: seven query heads share one key/value head. The cache you have to keep is 7× smaller.", grp);
+
+    const sh=el("div","trace");
+    sh.innerHTML='q  <span class="a">(1, 14, 5, 64)</span>   14 heads\nk  <span class="f">(1,  2, 5, 64)</span>    2 heads\nv  <span class="f">(1,  2, 5, 64)</span>    2 heads';
+    panel("shapes","Which makes the shapes these.",
+      "Batch 1, five prompt tokens. Everything else in the block is read off the four keys above.", sh);
+  },
+  step(root,s){
+    const plan=[[],["layers"],["hidden"],["heads","headdim"],["kv"],["layers","hidden","heads","kv","headdim"]];
+    const live=plan[Math.min(s,plan.length-1)];
+    $$("#cfgList .row", root).forEach(r=>{
+      const on=live.includes(r.dataset.g);
+      r.classList.toggle("lit", on);
+      r.classList.toggle("hush", live.length>0 && !on);
+    });
+    const show=["intro","layers","hidden","heads","kv","shapes"][Math.min(s,5)];
+    $$("#cfgPanels .cfgpanel", root).forEach(p=>p.classList.toggle("on", p.id==="cfgp-"+show));
+    $$("#cfgp-layers .ticks i", root).forEach((t,i)=>
+      setTimeout(()=>t.classList.toggle("on", s===1), CALM?0:i*22));
+    $$("#cfgp-heads .pips i", root).forEach((t,i)=>
+      setTimeout(()=>t.classList.toggle("on", s===3), CALM?0:i*35));
+    $("#cfgNote", root).textContent = [
+      "press →","24 blocks, 48 sublayers","the width that never changes",
+      "896 / 14 = 64","7 queries per key/value head","q, k and v for a 5-token prompt"][Math.min(s,5)];
+  }
+};
+
+/* ---- script walkthrough -------------------------------------------------
+   One animation, reused by every slide that shows the listing. It renders the
+   whole script into that slide's [data-code] box, then on each step lights the
+   groups named in data-lit ("a,b" = both at once, "|" separates steps) and
+   dims the rest. Side notes carrying data-at="n" appear at step n.
+   ----------------------------------------------------------------------- */
+function renderCode(root, LINES, file){
+  const host=$("[data-code]", root);
+  if(!host) return;
+  host.innerHTML="";
+  let n=0;
+  LINES.forEach(L=>{
+    const row=el("div","line");
+    if(L.g) row.dataset.g=L.g;
+    const num=el("i","ln", L.t ? String(++n) : "");
+    const src=el("div","src");
+    src.innerHTML = L.t || "&nbsp;";
+    row.append(num, src);
+    host.appendChild(row);
+  });
+  host.appendChild(el("div","fileline",file));
+}
+function litCode(root,s){
+  const host=$("[data-code]", root);
+  if(host){
+    const plan=(root.dataset.lit||"").split("|").filter(Boolean);
+    const live=plan.length ? plan[Math.min(s, plan.length-1)].split(",") : [];
+    $$(".line", host).forEach(row=>{
+      const on=live.includes(row.dataset.g||"");
+      row.classList.toggle("lit", on);
+      row.classList.toggle("hush", live.length>0 && !on);
+    });
+  }
+  $$("[data-at]", root).forEach(n=>n.classList.toggle("off", +n.dataset.at > s));
+}
+
+ANIM.walk = {
+  build(root){ renderCode(root, FP, "01_forward_pass.py"); },
+  step: litCode
+};
+
+/* ---- the toy: same listing machinery, a different file ------------------ */
+ANIM.toy = {
+  build(root){ renderCode(root, CORE, "transformer_core_explained.py"); },
+  step: litCode
+};
+
+/* ---- tokenizer ---------------------------------------------------------- */
+ANIM.tokens = {
+  build(root){
+    const w=$("#tokChips", root); w.innerHTML="";
+    PROMPT_TOKENS.forEach(([t,id])=>{
+      const c=el("div","chip ghost");
+      c.appendChild(el("div","w","'"+t+"'"));
+      const n=el("div","i",id); n.style.opacity=0; n.style.transition="opacity .4s";
+      c.appendChild(n); w.appendChild(c);
+    });
+  },
+  step(root,s){
+    const chips=$$("#tokChips .chip", root);
+    chips.forEach((c,i)=>setTimeout(()=>c.classList.toggle("on", s>=1), CALM?0:i*70));
+    chips.forEach(c=>$(".i",c).style.opacity = s>=2 ? 1 : 0);
+    $("#tokNote", root).textContent =
+      s===0 ? "press →" : s===1 ? "5 pieces" : "5 row numbers into a table of 151,936";
+  }
+};
+
+/* ---- embedding lookup --------------------------------------------------- */
+ANIM.lookup = {
+  build(root){
+    const t=$("#lookupTable", root); t.innerHTML="";
+    [0,1,"…",315,"…",785,"…",151935].forEach(id=>{
+      if(id==="…"){ const e=el("div","trow ell"); e.appendChild(el("div","id","⋮")); t.appendChild(e); return; }
+      const r=el("div","trow"); r.dataset.id=id;
+      r.appendChild(el("div","id",id.toLocaleString()));
+      for(let j=0;j<12;j++) r.appendChild(el("div","c"));
+      t.appendChild(r);
+    });
+  },
+  step(root,s){
+    $$("#lookupTable .trow:not(.ell)", root).forEach(r=>{
+      const hit = s>=1 && r.dataset.id==="785";
+      r.classList.toggle("hit", hit);
+      r.classList.toggle("dim", s>=2 && !hit);
+    });
+    $("#lookupNote", root).textContent =
+      ["press →","token 785 = 'The'","one row out — 896 numbers"][s]||"";
+  }
+};
+
+/* ---- hidden_size: the width of the stream -------------------------------
+   One row per token, 28 visible channels and an ellipsis standing in for the
+   remaining 868. Step 3 runs the stream through its 24 layers to make the
+   point that the shape is what survives.
+   ----------------------------------------------------------------------- */
+ANIM.width = {
+  build(root){
+    const w=$("#widthGrid", root); w.innerHTML="";
+    const g=el("div","rs");
+    PROMPT_TOKENS.forEach(([t],i)=>{
+      const r=el("div","rs-row"); r.dataset.row=i;
+      r.appendChild(el("div","rs-tok","'"+t+"'"));
+      for(let j=0;j<28;j++) r.appendChild(el("div","rs-ch"));
+      r.appendChild(el("div","rs-ell","… 896"));
+      g.appendChild(r);
+    });
+    w.appendChild(g);
+  },
+  step(root,s){
+    $$("#widthGrid .rs-row", root).forEach((r,i)=>{
+      const on = s>=1 || i===0;
+      r.style.opacity = on ? 1 : 0;
+      r.style.transform = on ? "none" : "translateX(-1rem)";
+      r.classList.remove("attn","ffn");
+    });
+    const sh=$("#widthShape", root);
+    if(s===0) sh.innerHTML = "one token &rarr; <b>896</b> numbers";
+    if(s===1) sh.innerHTML = "five tokens &rarr; <b>(5, 896)</b>";
+    if(s===2) sh.innerHTML = "with the batch axis &rarr; <b>(1, 5, 896)</b>";
+    if(s>=3) sh.innerHTML = "after 24 layers &rarr; still <b>(1, 5, 896)</b>";
+    $$("[data-at]", root).forEach(n=>n.classList.toggle("off", +n.dataset.at > s));
+    if(s>=3) ANIM.width.run(root);
+  },
+  async run(root){
+    if(ANIM.width.playing) return;
+    ANIM.width.playing=true;
+    const rows=$$("#widthGrid .rs-row", root);
+    for(let L=0;L<24;L++){
+      if(!$(".slide.live #widthGrid")){ ANIM.width.playing=false; return; }
+      rows.forEach(r=>{r.classList.add("attn"); r.classList.remove("ffn");});
+      await sleep(90);
+      rows.forEach(r=>{r.classList.remove("attn"); r.classList.add("ffn");});
+      await sleep(80);
+    }
+    rows.forEach(r=>r.classList.remove("attn","ffn"));
+    ANIM.width.playing=false;
+  },
+  reset(){ ANIM.width.playing=false; }
+};
+
+/* ---- context-free embeddings -------------------------------------------- */
+ANIM.ctxfree = {
+  build(root){
+    const w=$("#ctxPanels", root); w.innerHTML="";
+    ["sat on the river <b>bank</b>","paid it into the <b>bank</b>"].forEach(s=>{
+      const p=el("div","sent");
+      const t=el("div","s"); t.innerHTML=s; p.appendChild(t);
+      const v=el("div","vec");
+      for(let i=0;i<10;i++){const b=el("i"); v.appendChild(b);}
+      p.appendChild(v); w.appendChild(p);
+    });
+  },
+  /* No reveals: the slide lands in its final state (was step 2 of 3). */
+  step(root){
+    $$("#ctxPanels .sent", root).forEach(p=>
+      p.style.borderColor = "rgba(245,167,66,.45)");
+  }
+};
+
+/* ---- the bank, measured -------------------------------------------------
+   The plane is a schematic — 896 dimensions do not fit on a slide. Every
+   number beside it is real: cosine similarity between the two 'bank' hidden
+   states, at the embedding lookup and after the last of the 24 blocks.
+   ----------------------------------------------------------------------- */
+ANIM.bank = {
+  build(root){
+    const p=$("#bankPlane", root); p.innerHTML="";
+    const anchor=(x,y,label)=>{
+      const a=el("div","anchor");
+      a.style.left=x+"%"; a.style.top=y+"%";
+      a.append(el("i"), el("span",null,label));
+      p.appendChild(a);
+    };
+    anchor(80,18,"' money'");
+    anchor(20,82,"' river'");
+    const dot=(id,label,cls)=>{
+      const d=el("div","dot"+(cls?" "+cls:"")); d.id=id;
+      d.append(el("i"), el("span",null,label));
+      d.style.left="50%"; d.style.top="50%";
+      p.appendChild(d);
+      return d;
+    };
+    dot("bankGhost","'bank' at the lookup","ghost").style.opacity=1;
+    dot("bankA","…into the bank");
+    dot("bankB","…the river bank");
+    p.appendChild(el("div","planecap","896 dimensions, drawn in 2"));
+  },
+  /* Two states: identical at the lookup, then pulled apart by the 24 blocks.
+     The per-layer curve and its layer-7 minimum are no longer shown.         */
+  step(root,s){
+    const A=$("#bankA", root), B=$("#bankB", root), G=$("#bankGhost", root);
+    if(s===0){
+      G.style.opacity=1;
+      [A,B].forEach(d=>{ d.style.opacity=0; d.style.left="50%"; d.style.top="50%"; });
+    } else {
+      G.style.opacity=0;
+      A.style.opacity=1; B.style.opacity=1;
+      A.style.left="72%"; A.style.top="28%";
+      B.style.left="28%"; B.style.top="72%";
+    }
+    const sim=$("#bankSim", root), simL=$("#bankSimL", root);
+    sim.textContent = s===0 ? "1.000" : "0.806";
+    sim.className = "n" + (s===0 ? " cool" : " hot");
+    simL.textContent = s===0 ? "cosine, the two 'bank' vectors, at the lookup"
+      : "cosine after all 24 blocks and context has pulled them apart";
+    $$("[data-at]", root).forEach(n=>n.classList.toggle("off", +n.dataset.at > s));
+    $("#bankNote", root).innerHTML = ["press →",
+      '<span style="color:var(--attn)">context is a thing the layers add</span>'][Math.min(s,1)];
+  },
+  reset(){ ANIM.bank.step(document.querySelector('[data-anim="bank"]'),0); }
+};
+
+/* ---- the logit list ----------------------------------------------------- */
+/* Four of the 151,936 raw scores, and a row of dots for the rest. */
+ANIM.logits = {
+  rows:[["Paris","17.843"],["London","12.014"],["Tokyo","8.250"],["cheese","3.300"]],
+  build(root){
+    const a=$("#logitList", root); a.innerHTML="";
+    const row=(cls,t,v)=>{
+      const r=el("div","r"+(cls?" "+cls:""));
+      r.append(el("span","t",t), el("span","ar","=>"), el("span","v",v));
+      a.appendChild(r);
+    };
+    ANIM.logits.rows.forEach(([w,l])=>row(null,'"'+w+'"',l));
+    row("rest","…","");
+  },
+  step(root,s){
+    $$("[data-at]", root).forEach(n=>n.classList.toggle("off", +n.dataset.at > s));
+  }
+};
+
+/* ---- softmax ------------------------------------------------------------ */
+ANIM.softmax = {
+  build(root){
+    const t=$("#smTable", root); t.innerHTML="";
+    const head=el("thead");
+    const tr=el("tr");
+    [["token","tok"],["logit ℓ","l"],["p = softmax(ℓ)","p"]].forEach(([h,k])=>{
+      const th=el("th",null,h); th.dataset.c=k; tr.appendChild(th);
+    });
+    head.appendChild(tr);
+    const body=el("tbody"); body.id="smBody";
+    t.append(head, body);
+  },
+  paint(root, data, cols, note){
+    const body=$("#smBody", root); body.innerHTML="";
+    data.rows.forEach((r,i)=>{
+      const tr=el("tr", i===data.top?"top":null);
+      tr.appendChild(el("td",null,r[0]));
+      tr.appendChild(el("td",null,r[1]));
+      tr.appendChild(el("td","p"+(cols<2?" off":""),r[2]));
+      body.appendChild(tr);
+    });
+    $$("#smTable th", root).forEach(th=>{
+      th.classList.toggle("lit",
+        (cols===1 && th.dataset.c==="l") || (cols>=2 && th.dataset.c==="p"));
+    });
+    $("#smNote", root).innerHTML = note;
+  },
+  step(root,s){
+    const P=ANIM.softmax.paint;
+    if(s===0) P(root, SM_WORDS, 1, "Four tokens from the real run. Raw <b>logits</b>.");
+    if(s>=1) P(root, SM_WORDS, 2, "<code>' Paris'</code> takes <b>31.6%</b> of the probability; the other 151,932 tokens share what is left.");
+    $$("[data-at]", root).forEach(n=>n.classList.toggle("off", +n.dataset.at > s));
+  }
+};
+
+/* ---- the stack: two lines, and what they do to the stream ---------------
+   The listing is lit by the same data-lit plan as every other code slide.
+   Beside it, the lane diagram: one sublayer lights per step, and the same
+   step adds that sublayer's term to the sum underneath. The last step
+   brackets h0 in the sum — it is still a term after every edit.
+   ----------------------------------------------------------------------- */
+ANIM.stack = {
+  build(root){ renderCode(root, STACK, "transformer_core_explained.py"); },
+  step(root,s){
+    litCode(root,s);
+    $$("#residSvg .sub", root).forEach(g=>g.classList.toggle("on", +g.dataset.sub < s));
+    $("#residSvg", root).classList.toggle("keep", s>=4);
+    $$("#stackSum .t", root).forEach(t=>t.classList.toggle("on", +t.dataset.t <= s));
+    $("#stackSum", root).classList.toggle("keep", s>=4);
+    $("#stackNote", root).innerHTML = [
+      "the lane is <b>h</b>: one vector per token, running the whole length of the model",
+      'attention <b>reads</b> the lane &mdash; its output is added back at the <span style="color:var(--attn)">&oplus;</span>',
+      "the ffn does the same &mdash; read, edit, add",
+      "layer 1 reads whatever layer 0 left in the lane",
+      "four edits to h"
+    ][Math.min(s,4)];
+  }
+};
+
+/* ---- the attention calculation ------------------------------------------
+   The listing and the chain of shapes advance together: one statement lit,
+   one box lit. Nothing is computed here — the point is the route from
+   (5, 8) to a (5, 5) table and back to (5, 8).
+   ----------------------------------------------------------------------- */
+ANIM.attncalc = {
+  build(root){ renderCode(root, ATTN, "transformer_core_explained.py · attention()"); },
+  step(root,s){
+    litCode(root,s);
+    $$("#attnPipe .pstep", root).forEach(p=>{
+      const i=+p.dataset.p;
+      p.classList.toggle("on", i<=s);
+      p.classList.toggle("now", i===s);
+    });
+    $("#calcNote", root).innerHTML = [
+      "one vector per token, pushed through three different matrices",
+      "every query against every key &mdash; <b>one score per pair of tokens</b>",
+      "scores that look ahead are thrown away",
+      "each row turns into weights that add up to 1",
+      "apply the weights to the values: one new vector per token, <b>back to (5, 8)</b>"
+    ][Math.min(s,4)];
+  }
+};
+
+/* ---- attention, as a matrix of real weights -----------------------------
+   Layer 0, head 0 of the toy run, copied from the program's own output.
+   Row = the token asking, column = the token being read. Cell shade is the
+   weight itself, so the triangle and the row sums are visible, not asserted.
+   ----------------------------------------------------------------------- */
+ANIM.attnmap = {
+  w:[[1.000, 0,     0,     0,     0    ],
+     [0.599, 0.401, 0,     0,     0    ],
+     [0.499, 0.234, 0.267, 0,     0    ],
+     [0.138, 0.228, 0.192, 0.442, 0    ],
+     [0.058, 0.028, 0.025, 0.124, 0.765]],
+  build(root){
+    const m=$("#amat", root); m.innerHTML="";
+    const head=el("div","amrow amhead");
+    head.appendChild(el("div","rk",""));
+    TOY_TOKENS.forEach(t=>head.appendChild(el("div","amcell",t)));
+    m.appendChild(head);
+    ANIM.attnmap.w.forEach((row,i)=>{
+      const r=el("div","amrow off"); r.dataset.row=i;
+      r.style.transitionDelay=(CALM?0:i*0.09)+"s";
+      r.appendChild(el("div","rk",TOY_TOKENS[i]));
+      row.forEach((v,j)=>{
+        const future = j>i;
+        const c=el("div","amcell"+(future?" zero":""), future ? "·" : v.toFixed(3));
+        c.dataset.v=v;
+        r.appendChild(c);
+      });
+      m.appendChild(r);
+    });
+  },
+  step(root,s){
+    $$("#amat .amrow[data-row]", root).forEach(r=>{
+      const i=+r.dataset.row;
+      r.classList.toggle("off", s<1);
+      $$(".amcell", r).forEach((c,j)=>{
+        const v=+c.dataset.v, future=j>i;
+        c.style.background = (s>=1 && !future) ? "rgba(245,167,66,"+(0.10+0.85*v).toFixed(3)+")" : "";
+        c.style.color = (s>=1 && !future && v>0.45) ? "var(--ink)" : "";
+        c.classList.toggle("mask", s>=2 && future);
+      });
+    });
+    $("#attnNote", root).innerHTML = [
+      "press &rarr;",
+      "each row is one token asking: <b>how much of you do I take?</b>",
+      'the empty half is the <span style="color:var(--attn)">causal mask</span>. No token can read the future'
+    ][Math.min(s,2)];
+    $$("[data-at]", root).forEach(n=>n.classList.toggle("off", +n.dataset.at > s));
+  }
+};
+
+/* ---- the ffn: one token, widened and narrowed ---------------------------
+   Four stages, revealed one per step. The dead units are the real pattern
+   from the toy run: layer 0, the row for token 2 ("of"), where relu zeroed
+   4 of its 16 units and 29 of all 80.
+   ----------------------------------------------------------------------- */
+ANIM.ffnflow = {
+  rows:[
+    ["x",        8,  false, 'one token, 8 numbers'],
+    ["@ W_in",  16,  false, "widen &rarr; 16"],
+    ["relu",    16,  true,  "bend: 4 of these 16 go to zero"],
+    ["@ W_out",  8,  false, "narrow &rarr; back to 8"]
+  ],
+  build(root){
+    const host=$("#ffnFlow", root); host.innerHTML="";
+    const DEAD=new Set([11,12,13,15]);
+    ANIM.ffnflow.rows.forEach(([lab,n,relu,cap],i)=>{
+      const r=el("div","frow off"); r.dataset.i=i;
+      r.appendChild(el("div","fl",lab));
+      const cells=el("div","fcells");
+      for(let j=0;j<n;j++){
+        const b=el("i");
+        if(relu && DEAD.has(j)) b.classList.add("dead");
+        cells.appendChild(b);
+      }
+      const w=el("div","fw"); w.innerHTML=cap;
+      r.append(cells, w);
+      host.appendChild(r);
+    });
+  },
+  step(root,s){
+    $$("#ffnFlow .frow", root).forEach(r=>r.classList.toggle("off", +r.dataset.i > s));
+    $("#ffnNote", root).innerHTML = [
+      "one token's 8 numbers, on their own",
+      "the first matrix widens them",
+      "relu zeroed 29 of 80 units across the five tokens — <b>each lights up a different subset</b>",
+      "the second matrix writes 8 numbers back into the stream"
+    ][Math.min(s,3)];
+    $$("[data-at]", root).forEach(n=>n.classList.toggle("off", +n.dataset.at > s));
+  }
+};
+
+/* =========================== DECK ENGINE ================================= */
+const SECTIONS = {
+  "0":"Introduction", "1":"The shape of the model", "2":"The script",
+  "3":"From text to vectors", "4":"Reading the answer", "5":"Inside the block",
+  "6":"Attention", "7":"The feed-forward network"
+};
+
+const slides = $$(".slide");
+let cur = 0, step = 0;
+
+function stepsOf(i){ return +(slides[i].dataset.steps||0); }
+function animOf(i){ return ANIM[slides[i].dataset.anim]; }
+
+function buildIndex(){
+  const list=$("#idxList");
+  let lastSec=null;
+  slides.forEach((s,i)=>{
+    if(s.dataset.sec!==lastSec){
+      lastSec=s.dataset.sec;
+      const h=el("div","idx-sec");
+      h.append(el("span","n",lastSec), el("span",null,SECTIONS[lastSec]));
+      list.appendChild(h);
+    }
+    const b=el("button","idx-item"); b.dataset.go=i;
+    b.append(el("span","nm",String(i+1).padStart(2,"0")), el("span",null,s.dataset.title));
+    if(s.dataset.anim) b.append(el("span","anim","anim"));
+    b.addEventListener("click",()=>{ go(i); closeIdx(); });
+    list.appendChild(b);
+  });
+}
+function buildSpine(){
+  const sp=$("#spine"); sp.innerHTML="";
+  for(let col=0;col<10;col++){
+    const c=el("div","spine-row");
+    for(let i=0;i<4;i++) c.appendChild(el("i"));
+    sp.appendChild(c);
+  }
+}
+
+function go(i, st=0){
+  i=Math.max(0,Math.min(slides.length-1,i));
+  if(i!==cur){
+    const prevAnim=animOf(cur);
+    if(prevAnim?.reset) try{ prevAnim.reset(); }catch(e){}
+    slides[cur].classList.remove("live");
+  }
+  cur=i; step=st;
+  const s=slides[cur];
+  s.classList.add("live");
+
+  const a=animOf(cur);
+  if(a && !s.dataset.built){ a.build(s); s.dataset.built="1"; }
+  if(a?.step) try{ a.step(s, step); }catch(e){ console.warn(e); }
+
+  $("#railSec").textContent = "0"+s.dataset.sec;
+  $("#railTitle").textContent = s.dataset.title;
+
+  const sp=$("#spine");
+  const mode = s.dataset.spine ?? "none";
+  sp.className = "spine" + (mode==="none" ? "" : " on "+mode);
+
+  $("#cNow").textContent=cur+1;
+  $("#progBar").style.width = (cur/(slides.length-1)*100)+"%";
+  $("#notesText").textContent = s.dataset.note||"—";
+  $$(".idx-item").forEach(b=>b.classList.toggle("now", +b.dataset.go===cur));
+  // deep link: #11 is slide 11, #11.2 is slide 11 at step 2
+  const h = "#"+(cur+1)+(step?"."+step:"");
+  if(location.hash!==h) history.replaceState(null,"",h);
+}
+
+function next(){
+  if(step < stepsOf(cur)-1) go(cur, step+1);
+  else if(cur<slides.length-1) go(cur+1,0);
+}
+function prev(){
+  if(step>0){ go(cur, step-1); }
+  else if(cur>0){ const t=cur-1; go(t, Math.max(0, stepsOf(t)-1)); }
+}
+
+const openIdx =()=>{ $("#idx").classList.add("open"); $("#scrim").classList.add("open"); $(".idx-item.now")?.scrollIntoView({block:"center"}); };
+const closeIdx=()=>{ $("#idx").classList.remove("open"); $("#scrim").classList.remove("open"); };
+const toggleIdx=()=>$("#idx").classList.contains("open")?closeIdx():openIdx();
+
+document.addEventListener("keydown", e=>{
+  if(e.metaKey||e.ctrlKey||e.altKey) return;
+  const k=e.key;
+  if(k==="Escape"){ closeIdx(); $("#notes").classList.remove("open"); return; }
+  if((k===" "||k==="Enter") && e.target.closest("button")) return;
+  if(k==="ArrowRight"||k===" "||k==="PageDown"||k==="j"){ e.preventDefault(); next(); }
+  else if(k==="ArrowLeft"||k==="PageUp"||k==="k"){ e.preventDefault(); prev(); }
+  else if(k==="Home"){ go(0); }
+  else if(k==="End"){ go(slides.length-1); }
+  else if(k==="s"||k==="m"){ e.preventDefault(); toggleIdx(); }
+  else if(k==="n"){ $("#notes").classList.toggle("open"); }
+  else if(k==="r"){ const a=animOf(cur); if(a){ if(a.reset) a.reset(); go(cur,0); } }
+  else if(k==="f"){ document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen(); }
+});
+
+$("[data-k=idx]").addEventListener("click", toggleIdx);
+$("[data-k=next]").addEventListener("click", next);
+$("[data-k=prev]").addEventListener("click", prev);
+$("#scrim").addEventListener("click", closeIdx);
+
+// swipe, for presenting from a tablet
+let tx=null;
+addEventListener("touchstart",e=>tx=e.changedTouches[0].clientX,{passive:true});
+addEventListener("touchend",e=>{
+  if(tx==null) return;
+  const d=e.changedTouches[0].clientX-tx;
+  if(Math.abs(d)>60){ d<0?next():prev(); }
+  tx=null;
+},{passive:true});
+
+buildIndex();
+buildSpine();
+$("#cAll").textContent=slides.length;
+const [hSlide,hStep]=location.hash.slice(1).split(".");
+const start=Math.max(0,Math.min(slides.length-1,(parseInt(hSlide,10)||1)-1));
+go(start, Math.max(0, Math.min(Math.max(0,stepsOf(start)-1), parseInt(hStep,10)||0)));
+// the one unprompted motion in the deck: the opening distribution collapsing
+if(start===0) setTimeout(()=>ANIM.hero.step(), 420);
+</script>
+</body>
+</html>
